@@ -34,15 +34,7 @@ pub use error::{DatabaseError, Error, Result};
 impl Browser {
   /// Load all cookies from the profile selected by default for this browser.
   pub fn cookies(&self) -> Result<CookieJar> {
-    let db = self.cookie_db()?;
-
-    let cookies = match self.kind() {
-      Kind::Chromium => chromium::read(&db, *self)?,
-      Kind::Firefox => firefox::read(&db)?,
-      Kind::Safari => safari::read(&db)?,
-    };
-
-    Ok(CookieJar::new(cookies))
+    self.default_profile()?.cookies()
   }
 }
 
