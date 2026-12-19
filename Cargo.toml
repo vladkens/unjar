@@ -54,3 +54,7 @@ sha2 = "0.11.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
+
+# The Safe Storage password of Chromium's v11 cookies, over D-Bus without libdbus.
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6.0.0", features = ["crypto-rust"] }

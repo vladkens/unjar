@@ -11,7 +11,7 @@ pub(crate) fn read(path: &Path, browser: Browser) -> Result<Vec<Cookie>> {
   let db = crate::sqlite::open(path)?;
   let conn = &db.conn;
 
-  let key = decrypt::key(browser)?;
+  let keys = decrypt::keys(browser)?;
 
   let qs = "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, \
             is_httponly FROM cookies";
@@ -36,7 +36,7 @@ pub(crate) fn read(path: &Path, browser: Browser) -> Result<Vec<Cookie>> {
   for row in rows {
     let (domain, name, plain, enc, path, expires_utc, secure, http_only) =
       row.map_err(Error::database)?;
-    let value = if !plain.is_empty() { plain } else { decrypt::value(&key, &domain, &enc)? };
+    let value = if !plain.is_empty() { plain } else { decrypt::value(&keys, &domain, &enc)? };
     out.push(Cookie {
       domain,
       name,
@@ -64,6 +64,38 @@ mod decrypt {
   use crate::Result;
   use crate::browser::Browser;
 
+  /// A profile's keys, picked by each value's version prefix: `v10`, and on Linux `v11`, whose key
+  /// comes from the Secret Service at the first `v11` value, so a `v10` profile never asks for it.
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
+  pub(super) struct Keys {
+    browser: Browser,
+    v10: Vec<u8>,
+    v11: std::cell::OnceCell<std::result::Result<Vec<u8>, String>>,
+  }
+
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
+  impl Keys {
+    fn get(&self, version: &[u8]) -> Result<&[u8]> {
+      match version {
+        b"v10" => Ok(&self.v10),
+        b"v11" => {
+          self.v11.get_or_init(|| v11_key(self.browser)).as_deref().map_err(|e| e.as_str().into())
+        }
+        _ => Err(
+          format!(
+            "{}: unknown cookie encryption '{}'",
+            self.browser,
+            String::from_utf8_lossy(version).escape_debug()
+          )
+          .into(),
+        ),
+      }
+    }
+  }
+
+  #[cfg(target_os = "windows")]
+  pub(super) enum Keys {}
+
   /// macOS Keychain entry (account, service) that holds a browser's Safe Storage key.
   #[cfg(target_os = "macos")]
   fn keychain_entry(browser: Browser) -> Result<(&'static str, &'static str)> {
@@ -83,7 +115,7 @@ mod decrypt {
 
   /// Read the browser's AES key from the macOS Keychain and stretch it via PBKDF2.
   #[cfg(target_os = "macos")]
-  pub(super) fn key(browser: Browser) -> Result<Vec<u8>> {
+  pub(super) fn keys(browser: Browser) -> Result<Keys> {
     use std::process::Command;
 
     let (account, service) = keychain_entry(browser)?;
@@ -95,19 +127,59 @@ mod decrypt {
     }
 
     let password = String::from_utf8(out.stdout)?.trim().to_string();
-    Ok(derive(password.as_bytes(), 1003))
+    Ok(Keys { browser, v10: derive(password.as_bytes(), 1003), v11: Default::default() })
   }
 
-  /// Linux v10 uses the well-known fallback password `peanuts` for all chromium browsers.
-  ///
-  /// TODO: read the libsecret-derived key (v11) via the Secret Service API.
+  /// macOS writes only `v10`.
+  #[cfg(target_os = "macos")]
+  fn v11_key(browser: Browser) -> std::result::Result<Vec<u8>, String> {
+    Err(format!("{browser}: unknown cookie encryption 'v11'"))
+  }
+
+  /// Linux `v10` uses the well-known fallback password `peanuts` for all chromium browsers.
   #[cfg(target_os = "linux")]
-  pub(super) fn key(_browser: Browser) -> Result<Vec<u8>> {
-    Ok(derive(b"peanuts", 1))
+  pub(super) fn keys(browser: Browser) -> Result<Keys> {
+    Ok(Keys { browser, v10: derive(b"peanuts", 1), v11: Default::default() })
+  }
+
+  /// The `application` attribute of the browser's Safe Storage item in the Secret Service: Chrome
+  /// and Vivaldi share Chrome's, and browsers built without their own branding share Chromium's.
+  #[cfg(target_os = "linux")]
+  fn keyring_application(browser: Browser) -> &'static str {
+    match browser {
+      Browser::Chrome | Browser::Vivaldi => "chrome",
+      Browser::Brave => "brave",
+      _ => "chromium",
+    }
+  }
+
+  /// Read the browser's Safe Storage password from the Secret Service (GNOME Keyring, or KWallet
+  /// with its Secret Service on), unlocking the keyring if it's locked, as the browser does.
+  #[cfg(target_os = "linux")]
+  fn v11_key(browser: Browser) -> std::result::Result<Vec<u8>, String> {
+    use secret_service::EncryptionType;
+    use secret_service::blocking::SecretService;
+
+    let application = keyring_application(browser);
+    let fail = |reason: &dyn std::fmt::Display| {
+      format!(
+        "{browser}: its v11 cookies need the Safe Storage password from the Secret Service \
+         (application '{application}'): {reason}"
+      )
+    };
+
+    let service = SecretService::connect(EncryptionType::Dh).map_err(|e| fail(&e))?;
+    let found = service
+      .search_items(std::collections::HashMap::from([("application", application)]))
+      .map_err(|e| fail(&e))?;
+    let item = found.unlocked.first().or(found.locked.first()).ok_or_else(|| fail(&"not found"))?;
+    item.unlock().map_err(|e| fail(&e))?;
+    let password = item.get_secret().map_err(|e| fail(&e))?;
+    Ok(derive(&password, 1))
   }
 
   #[cfg(target_os = "windows")]
-  pub(super) fn key(_browser: Browser) -> Result<Vec<u8>> {
+  pub(super) fn keys(_browser: Browser) -> Result<Keys> {
     Err("chromium cookie decryption on Windows is not supported because current browsers use App-Bound Encryption".into())
   }
 
@@ -118,9 +190,9 @@ mod decrypt {
     key.to_vec()
   }
 
-  /// Decrypt an `encrypted_value` blob using AES-128-CBC (v10 / v11).
+  /// Decrypt an `encrypted_value` blob using AES-128-CBC with the key for its version prefix.
   #[cfg(any(target_os = "macos", target_os = "linux"))]
-  pub(super) fn value(key: &[u8], domain: &str, enc: &[u8]) -> Result<String> {
+  pub(super) fn value(keys: &Keys, domain: &str, enc: &[u8]) -> Result<String> {
     use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
     type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -128,9 +200,9 @@ mod decrypt {
       return Ok(String::new());
     }
 
-    let ct = &enc[3..]; // strip the "v10" / "v11" version prefix
+    let (version, ct) = enc.split_at(3);
     let iv = [0x20u8; 16];
-    let pt = Aes128CbcDec::new_from_slices(key, &iv)
+    let pt = Aes128CbcDec::new_from_slices(keys.get(version)?, &iv)
       .map_err(|e| format!("cipher init failed: {e}"))?
       .decrypt_padded_vec::<Pkcs7>(ct)
       .map_err(|e| format!("decrypt failed: {e}"))?;
@@ -148,7 +220,64 @@ mod decrypt {
   }
 
   #[cfg(target_os = "windows")]
-  pub(super) fn value(_key: &[u8], _domain: &str, _enc: &[u8]) -> Result<String> {
-    Err("chromium cookie decryption on Windows is not supported because current browsers use App-Bound Encryption".into())
+  pub(super) fn value(keys: &Keys, _domain: &str, _enc: &[u8]) -> Result<String> {
+    match *keys {}
+  }
+
+  #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+  mod tests {
+    use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+
+    use super::*;
+
+    fn keys(v11: std::result::Result<Vec<u8>, String>) -> Keys {
+      Keys { browser: Browser::Chrome, v10: derive(b"peanuts", 1), v11: v11.into() }
+    }
+
+    /// Encrypt a value as Chromium does: a version prefix, then AES-128-CBC with a blank IV.
+    fn encrypt(version: &[u8; 3], key: &[u8], plain: &[u8]) -> Vec<u8> {
+      type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
+
+      let iv = [0x20u8; 16];
+      let ct = Aes128CbcEnc::new_from_slices(key, &iv).unwrap().encrypt_padded_vec::<Pkcs7>(plain);
+      [version.as_slice(), &ct].concat()
+    }
+
+    #[test]
+    fn picks_the_key_by_version() {
+      let v11 = derive(b"keyring-password", 1);
+      let keys = keys(Ok(v11.clone()));
+
+      let enc = encrypt(b"v10", &derive(b"peanuts", 1), b"old");
+      assert_eq!(value(&keys, "example.com", &enc).unwrap(), "old");
+
+      let enc = encrypt(b"v11", &v11, b"session-token");
+      assert_eq!(value(&keys, "example.com", &enc).unwrap(), "session-token");
+    }
+
+    #[test]
+    fn strips_the_domain_hash() {
+      use sha2::Digest;
+
+      let v11 = derive(b"keyring-password", 1);
+      let plain = [sha2::Sha256::digest(b"example.com").as_slice(), b"session-token"].concat();
+      let enc = encrypt(b"v11", &v11, &plain);
+      assert_eq!(value(&keys(Ok(v11)), "example.com", &enc).unwrap(), "session-token");
+    }
+
+    #[test]
+    fn fails_without_the_v11_key() {
+      let enc = encrypt(b"v11", &derive(b"keyring-password", 1), b"session-token");
+      let error = value(&keys(Err("no Secret Service".into())), "example.com", &enc).unwrap_err();
+      assert_eq!(error.to_string(), "no Secret Service");
+
+      let error = value(&keys(Err(String::new())), "example.com", b"v20whatever").unwrap_err();
+      assert!(error.to_string().contains("unknown cookie encryption 'v20'"));
+    }
+
+    #[test]
+    fn short_blob_decodes_as_empty() {
+      assert_eq!(value(&keys(Err(String::new())), "example.com", b"v1").unwrap(), "");
+    }
   }
 }
