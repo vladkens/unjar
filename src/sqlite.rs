@@ -47,7 +47,7 @@ impl TempCopy {
     for suffix in ["-wal", "-shm"] {
       let src = with_suffix(path.as_os_str(), suffix);
       if Path::new(&src).exists() {
-        std::fs::copy(&src, with_suffix(db.as_os_str(), suffix))?;
+        std::fs::copy(&src, with_suffix(db.as_os_str(), suffix)).map_err(|e| locked(path, e))?;
       }
     }
 
