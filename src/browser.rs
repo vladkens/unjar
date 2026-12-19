@@ -366,6 +366,8 @@ fn from_prog_id(id: &str) -> Option<Browser> {
     "bravehtml" => Browser::Brave,
     "vivaldihtm" => Browser::Vivaldi,
     "operastable" => Browser::Opera,
+    // https://github.com/imputnet/helium/blob/main/patches/helium/windows/change-branding.patch
+    "heliumhtm" => Browser::Helium,
     name if name.starts_with("firefoxurl-") => Browser::Firefox,
     _ => return None,
   })
@@ -1094,7 +1096,8 @@ mod tests {
       ("ChromeHTML", Some(Browser::Chrome)),
       ("MSEdgeHTM", Some(Browser::Edge)),
       ("FirefoxURL-308046B0AF4A39CB", Some(Browser::Firefox)),
-      ("BraveHTML", Some(Browser::Brave)),
+      ("BraveHTML.KBODYDDGL47RTMHM2KIUU6RJKY", Some(Browser::Brave)),
+      ("HeliumHTM.ZQXKDNLMFVXGQMP3ZKNNMSSVUQ", Some(Browser::Helium)),
       ("ChromiumHTM.ZQXKDNLMFVXGQMP3ZKNNMSSVUQ", Some(Browser::Chromium)),
       ("ChromeBHTML", None),
       ("MSEdgeDHTML", None),

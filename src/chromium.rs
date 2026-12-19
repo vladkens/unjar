@@ -70,14 +70,15 @@ mod decrypt {
   /// comes from the Secret Service at the first `v11` value, so a `v10` profile never asks for it.
   pub(super) struct Keys {
     browser: Browser,
-    v10: Vec<u8>,
+    /// On Windows an error, kept for the first `v10` value, when `Local State` has no usable key.
+    v10: std::result::Result<Vec<u8>, String>,
     v11: std::cell::OnceCell<std::result::Result<Vec<u8>, String>>,
   }
 
   impl Keys {
     fn get(&self, version: &[u8]) -> Result<&[u8]> {
       match version {
-        b"v10" => Ok(&self.v10),
+        b"v10" => self.v10.as_deref().map_err(|e| e.as_str().into()),
         b"v11" => {
           self.v11.get_or_init(|| v11_key(self.browser)).as_deref().map_err(|e| e.as_str().into())
         }
@@ -131,7 +132,7 @@ mod decrypt {
     }
 
     let password = String::from_utf8(out.stdout)?.trim().to_string();
-    Ok(Keys { browser, v10: derive(password.as_bytes(), 1003), v11: Default::default() })
+    Ok(Keys { browser, v10: Ok(derive(password.as_bytes(), 1003)), v11: Default::default() })
   }
 
   /// macOS and Windows write only `v10`.
@@ -143,7 +144,7 @@ mod decrypt {
   /// Linux `v10` uses the well-known fallback password `peanuts` for all chromium browsers.
   #[cfg(target_os = "linux")]
   pub(super) fn keys(browser: Browser, _db: &Path) -> Result<Keys> {
-    Ok(Keys { browser, v10: derive(b"peanuts", 1), v11: Default::default() })
+    Ok(Keys { browser, v10: Ok(derive(b"peanuts", 1)), v11: Default::default() })
   }
 
   /// The `application` attribute of the browser's Safe Storage item in the Secret Service: Chrome
@@ -186,6 +187,11 @@ mod decrypt {
   /// `os_crypt.encrypted_key`: `DPAPI` and the key protected for the signed-in user.
   #[cfg(target_os = "windows")]
   pub(super) fn keys(browser: Browser, db: &Path) -> Result<Keys> {
+    Ok(Keys { browser, v10: v10_key(browser, db), v11: Default::default() })
+  }
+
+  #[cfg(target_os = "windows")]
+  fn v10_key(browser: Browser, db: &Path) -> std::result::Result<Vec<u8>, String> {
     use base64::Engine;
 
     let state = db
@@ -194,7 +200,9 @@ mod decrypt {
       .map(|dir| dir.join("Local State"))
       .find(|path| path.is_file())
       .ok_or_else(|| format!("{browser}: Local State not found above {}", db.display()))?;
-    let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&state)?)
+    let state: serde_json::Value = std::fs::read_to_string(&state)
+      .map_err(|e| e.to_string())
+      .and_then(|state| serde_json::from_str(&state).map_err(|e| e.to_string()))
       .map_err(|e| format!("{}: {e}", state.display()))?;
 
     let key = state
@@ -203,8 +211,7 @@ mod decrypt {
       .and_then(|key| base64::engine::general_purpose::STANDARD.decode(key).ok())
       .ok_or_else(|| format!("{browser}: no cookie key in Local State"))?;
     let key = key.strip_prefix(b"DPAPI").ok_or_else(|| format!("{browser}: unknown cookie key"))?;
-    let key = dpapi(key).map_err(|e| format!("{browser}: cannot unprotect the cookie key: {e}"))?;
-    Ok(Keys { browser, v10: key, v11: Default::default() })
+    dpapi(key).map_err(|e| format!("{browser}: cannot unprotect the cookie key: {e}"))
   }
 
   /// Unprotect data that DPAPI protected for the signed-in user.
@@ -307,7 +314,7 @@ mod decrypt {
     use super::*;
 
     fn keys(v11: std::result::Result<Vec<u8>, String>) -> Keys {
-      Keys { browser: Browser::Chrome, v10: derive(b"peanuts", 1), v11: v11.into() }
+      Keys { browser: Browser::Chrome, v10: Ok(derive(b"peanuts", 1)), v11: v11.into() }
     }
 
     /// Encrypt a value as Chromium does: a version prefix, then AES-128-CBC with a blank IV.
@@ -352,6 +359,14 @@ mod decrypt {
 
       let error = value(&keys(Err(String::new())), "example.com", b"v20whatever").unwrap_err();
       assert!(error.to_string().contains("App-Bound Encryption"));
+    }
+
+    #[test]
+    fn fails_at_the_first_value_without_the_v10_key() {
+      let keys = Keys { v10: Err("no Local State".into()), ..keys(Err(String::new())) };
+      assert_eq!(value(&keys, "example.com", b"v1").unwrap(), "");
+      let error = value(&keys, "example.com", b"v10whatever").unwrap_err();
+      assert_eq!(error.to_string(), "no Local State");
     }
 
     #[test]
