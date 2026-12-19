@@ -71,10 +71,8 @@ impl Browser {
     ALL.into_iter()
   }
 
-  /// Return the system's default web browser, the one that opens links, if unjar supports it.
-  ///
-  /// On macOS this is the app LaunchServices opens `https` links with, Safari until the user picks
-  /// another. Returns `None` for a browser unjar doesn't know, and on Linux and Windows.
+  /// Return the system's default web browser, the one that opens `https` links on macOS and
+  /// Windows, if unjar supports it; `None` on Linux. A Mac that never changed it has Safari.
   ///
   /// # Examples
   ///
@@ -319,13 +317,60 @@ fn system_default_browser() -> Option<Browser> {
   from_bundle_id(&id.to_string())
 }
 
-/// Linux and Windows aren't read: a Linux desktop entry doesn't tell a native install from a Snap
-/// or Flatpak one, whose profiles live elsewhere (Fedora's native Firefox is `org.mozilla.firefox`,
-/// like the Flatpak), and Windows keeps its choice as a registry ProgId while its Chromium cookies
-/// can't be decrypted anyway.
-#[cfg(not(target_os = "macos"))]
+/// Windows keeps the `https` handler's ProgId in `UserChoiceLatest` since 11 24H2, in `UserChoice`
+/// before.
+#[cfg(target_os = "windows")]
+fn system_default_browser() -> Option<Browser> {
+  use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+
+  let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+  let base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
+  let name = wide("ProgId");
+  [r"UserChoiceLatest\ProgId", "UserChoice"].into_iter().find_map(|key| {
+    let key = wide(&format!(r"{base}\{key}"));
+    let mut buf = [0u16; 256];
+    let mut len = u32::try_from(size_of_val(&buf)).ok()?;
+    // SAFETY: the key and value names end in NUL, and `buf` holds `len` bytes.
+    let status = unsafe {
+      RegGetValueW(
+        HKEY_CURRENT_USER,
+        key.as_ptr(),
+        name.as_ptr(),
+        RRF_RT_REG_SZ,
+        std::ptr::null_mut(),
+        buf.as_mut_ptr().cast(),
+        &mut len,
+      )
+    };
+    let chars = (len as usize / 2).saturating_sub(1);
+    (status == 0).then(|| from_prog_id(&String::from_utf16_lossy(&buf[..chars]))).flatten()
+  })
+}
+
+/// Linux isn't read: a desktop entry doesn't tell a native install from a Snap or Flatpak one,
+/// whose profiles live elsewhere (Fedora's native Firefox is `org.mozilla.firefox`, like the
+/// Flatpak).
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn system_default_browser() -> Option<Browser> {
   None
+}
+
+/// Map a Windows ProgId to its browser; some end in a hash of the install path.
+#[cfg(any(target_os = "windows", test))]
+fn from_prog_id(id: &str) -> Option<Browser> {
+  let id = id.to_ascii_lowercase();
+  Some(match id.split('.').next()? {
+    "chromehtml" => Browser::Chrome,
+    "chromiumhtm" => Browser::Chromium,
+    "msedgehtm" => Browser::Edge,
+    "bravehtml" => Browser::Brave,
+    "vivaldihtm" => Browser::Vivaldi,
+    "operastable" => Browser::Opera,
+    // https://github.com/imputnet/helium/blob/main/patches/helium/windows/change-branding.patch
+    "heliumhtm" => Browser::Helium,
+    name if name.starts_with("firefoxurl-") => Browser::Firefox,
+    _ => return None,
+  })
 }
 
 /// Map a macOS bundle ID to its browser; LaunchServices may return them lowercased. Beta and other
@@ -1042,6 +1087,23 @@ mod tests {
       ("com.apple.mail", None),
     ] {
       assert_eq!(from_bundle_id(id), browser, "{id}");
+    }
+  }
+
+  #[test]
+  fn system_default_maps_prog_ids() {
+    for (id, browser) in [
+      ("ChromeHTML", Some(Browser::Chrome)),
+      ("MSEdgeHTM", Some(Browser::Edge)),
+      ("FirefoxURL-308046B0AF4A39CB", Some(Browser::Firefox)),
+      ("BraveHTML.KBODYDDGL47RTMHM2KIUU6RJKY", Some(Browser::Brave)),
+      ("HeliumHTM.ZQXKDNLMFVXGQMP3ZKNNMSSVUQ", Some(Browser::Helium)),
+      ("ChromiumHTM.ZQXKDNLMFVXGQMP3ZKNNMSSVUQ", Some(Browser::Chromium)),
+      ("ChromeBHTML", None),
+      ("MSEdgeDHTML", None),
+      ("IE.HTTPS", None),
+    ] {
+      assert_eq!(from_prog_id(id), browser, "{id}");
     }
   }
 
