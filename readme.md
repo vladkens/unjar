@@ -78,15 +78,15 @@ unjar -f header x.com | twscrape add_cookie my_account
 | Chrome   |  ✅   |  🟡   |   🚧    |
 | Chromium |  🟡   |  🟡   |   🚧    |
 | Edge     |  ✅   |  🟡   |   🚧    |
-| Brave    |  🟡   |  🟡   |   🚧    |
-| Vivaldi  |  🟡   |  🟡   |   🚧    |
+| Brave    |  🟡   |  ✅   |   🚧    |
+| Vivaldi  |  🟡   |  ✅   |   🚧    |
 | Opera    |  🟡   |  🟡   |   🚧    |
 | Arc      |  🟡   |   —   |   🚧    |
 | Helium   |  ✅   |  🟡   |   🚧    |
 | Firefox  |  ✅   |  🟡   |   🟡    |
 | Safari   |  ✅   |   —   |    —    |
 
-Chrome, Edge, Helium, Firefox and Safari, with Safari's named profiles, are verified end to end on macOS. On Linux, Chromium cookies are decrypted with the browser's real Safe Storage key from the Secret Service (gnome-keyring, KWallet, ...) when one is found, falling back to the well-known `peanuts` key for older `v10` cookies; a profile can contain both at once. Current Chromium-based browsers on Windows protect cookies with App-Bound Encryption that only the browser itself can decrypt; supporting them needs an explicit browser integration such as an extension, and `unjar` doesn't bypass it through elevation or process injection.
+Chrome, Edge, Helium, Firefox and Safari, with Safari's named profiles, are verified end to end on macOS, Brave and Vivaldi on Ubuntu with GNOME. On Linux, `unjar` reads the browser's cookie password from GNOME Keyring or another Secret Service and asks you to unlock the keyring as the browser does; KWallet on KDE isn't tested yet. Current Chromium-based browsers on Windows protect cookies with App-Bound Encryption that only the browser itself can decrypt; supporting them needs an explicit browser integration such as an extension, and `unjar` doesn't bypass it through elevation or process injection.
 
 ## 📚 Library usage
 
