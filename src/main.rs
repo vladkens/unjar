@@ -34,6 +34,29 @@ struct Cli {
 enum Command {
   /// List discovered browser profiles
   List,
+  /// Show the profile cookies are read from, with its browser's version
+  Info(Info),
+}
+
+#[derive(Debug, Args)]
+struct Select {
+  /// Browser to use (without --profile: the default browser on macOS if supported, else chrome)
+  #[arg(short, long)]
+  browser: Option<Browser>,
+
+  /// Profile ID, name, unique partial match, profile directory, or cookie database
+  #[arg(short, long)]
+  profile: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct Info {
+  #[command(flatten)]
+  select: Select,
+
+  /// Print as JSON
+  #[arg(long)]
+  json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -42,13 +65,8 @@ struct Export {
   #[arg(value_name = "DOMAIN")]
   domains: Vec<String>,
 
-  /// Browser to use (without --profile: the default browser on macOS if supported, else chrome)
-  #[arg(short, long)]
-  browser: Option<Browser>,
-
-  /// Profile ID, name, unique partial match, profile directory, or cookie database
-  #[arg(short, long)]
-  profile: Option<String>,
+  #[command(flatten)]
+  select: Select,
 
   /// Output format
   #[arg(short, long, value_enum, default_value = "netscape")]
@@ -68,12 +86,14 @@ fn main() -> Result<()> {
 
   let cli = Cli::parse();
 
-  if matches!(cli.command, Some(Command::List)) {
-    print_profiles();
-    return Ok(());
+  match cli.command {
+    Some(Command::List) => {
+      print_profiles();
+      Ok(())
+    }
+    Some(Command::Info(args)) => info(&args),
+    None => export(cli.export),
   }
-
-  export(cli.export)
 }
 
 fn print_profiles() {
@@ -81,7 +101,7 @@ fn print_profiles() {
   table.load_style(NOTHING);
   table.set_content_arrangement(ContentArrangement::Dynamic);
   table.set_header(
-    ["Browser", "Profile", "Default", "Path"]
+    ["Browser", "Profile", "Default", "Version", "Path"]
       .map(|heading| Cell::new(heading).add_attribute(Attribute::Bold)),
   );
 
@@ -90,6 +110,7 @@ fn print_profiles() {
       Cell::new(profile.browser()).fg(Color::Cyan),
       Cell::new(profile.id()).fg(Color::Magenta),
       Cell::new(if profile.is_default() { "yes" } else { "" }).fg(Color::Green),
+      Cell::new(profile.version().unwrap_or_default()),
       Cell::new(profile.path().display()),
     ]);
   }
@@ -97,13 +118,44 @@ fn print_profiles() {
   println!("{table}");
 }
 
+fn info(args: &Info) -> Result<()> {
+  let profile = args.select.profile()?;
+  let version = profile.version();
+
+  if args.json {
+    let out = serde_json::json!({
+      "browser": profile.browser().to_string(),
+      "profile": profile.id(),
+      "name": profile.name(),
+      "default": profile.is_default(),
+      "version": version,
+      "path": profile.path().display().to_string(),
+      "cookies": profile.cookie_db().display().to_string(),
+    });
+    println!("{out:#}");
+    return Ok(());
+  }
+
+  println!("browser  {}", profile.browser());
+  println!("profile  {}", profile.id());
+  println!("name     {}", profile.name());
+  println!("version  {}", version.as_deref().unwrap_or("unknown"));
+  println!("path     {}", profile.path().display());
+  println!("cookies  {}", profile.cookie_db().display());
+  Ok(())
+}
+
 fn export(args: Export) -> Result<()> {
   if args.domains.is_empty() {
     return Err("missing domain; pass one or more domains, or `all`".into());
   }
 
-  if args.domains.iter().any(|domain| domain == "list") {
-    return Err("`list` is a command and cannot be combined with export arguments".into());
+  if let Some(command) =
+    args.domains.iter().find(|domain| ["list", "info"].contains(&domain.as_str()))
+  {
+    return Err(
+      format!("`{command}` is a command and cannot be combined with export arguments").into(),
+    );
   }
 
   let all = matches!(args.domains.as_slice(), [domain] if domain == "all");
@@ -115,10 +167,7 @@ fn export(args: Export) -> Result<()> {
     return Err("header format requires exactly one domain".into());
   }
 
-  let jar = match &args.profile {
-    Some(selector) => select_profile(args.browser, selector)?.cookies()?,
-    None => args.browser.or_else(Browser::system_default).unwrap_or(Browser::Chrome).cookies()?,
-  };
+  let jar = args.select.profile()?.cookies()?;
 
   let jar = if all {
     jar
@@ -148,10 +197,16 @@ fn export(args: Export) -> Result<()> {
   Ok(())
 }
 
-fn select_profile(browser: Option<Browser>, selector: &str) -> Result<Profile> {
-  match browser {
-    Some(browser) => browser.find_profile(selector),
-    None => find_profile(selector),
+impl Select {
+  /// The profile `--browser` and `--profile` pick, the default browser's default one without them.
+  fn profile(&self) -> Result<Profile> {
+    match (self.browser, &self.profile) {
+      (Some(browser), Some(selector)) => browser.find_profile(selector),
+      (None, Some(selector)) => find_profile(selector),
+      (browser, None) => {
+        browser.or_else(Browser::system_default).unwrap_or(Browser::Chrome).default_profile()
+      }
+    }
   }
 }
 
@@ -176,16 +231,29 @@ mod tests {
   }
 
   #[test]
-  fn export_arguments_conflict_with_list() {
-    for args in [
-      vec!["unjar", "x.com", "list"],
-      vec!["unjar", "-f", "json", "list"],
-      vec!["unjar", "-b", "chrome", "list"],
+  fn info_is_a_subcommand_with_selection() {
+    let cli =
+      Cli::try_parse_from(["unjar", "info", "-b", "firefox", "-p", "Work", "--json"]).unwrap();
+    let Some(Command::Info(args)) = cli.command else { panic!("expected info") };
+    assert_eq!(args.select.browser, Some(Browser::Firefox));
+    assert_eq!(args.select.profile.as_deref(), Some("Work"));
+    assert!(args.json);
+  }
+
+  #[test]
+  fn export_arguments_conflict_with_commands() {
+    for (args, command) in [
+      (vec!["unjar", "x.com", "list"], "list"),
+      (vec!["unjar", "-f", "json", "list"], "list"),
+      (vec!["unjar", "-b", "chrome", "list"], "list"),
+      (vec!["unjar", "-b", "chrome", "info"], "info"),
     ] {
       let cli = Cli::try_parse_from(args).unwrap();
-      assert!(export(cli.export).unwrap_err().to_string().contains("`list` is a command"));
+      let error = export(cli.export).unwrap_err().to_string();
+      assert!(error.contains(&format!("`{command}` is a command")), "{error}");
     }
     assert!(Cli::try_parse_from(["unjar", "list", "x.com"]).is_err());
+    assert!(Cli::try_parse_from(["unjar", "info", "x.com"]).is_err());
   }
 
   #[test]
@@ -200,15 +268,15 @@ mod tests {
     ])
     .unwrap();
     assert_eq!(cli.export.domains, ["example.com"]);
-    assert_eq!(cli.export.browser, Some(Browser::Chrome));
-    assert_eq!(cli.export.profile.as_deref(), Some("Profile 1"));
+    assert_eq!(cli.export.select.browser, Some(Browser::Chrome));
+    assert_eq!(cli.export.select.profile.as_deref(), Some("Profile 1"));
   }
 
   #[test]
   fn browser_is_optional() {
     let cli = Cli::try_parse_from(["unjar", "example.com", "-p", "Work"]).unwrap();
-    assert_eq!(cli.export.browser, None);
-    assert_eq!(cli.export.profile.as_deref(), Some("Work"));
+    assert_eq!(cli.export.select.browser, None);
+    assert_eq!(cli.export.select.profile.as_deref(), Some("Work"));
   }
 
   #[test]
