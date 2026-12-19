@@ -11,7 +11,7 @@ pub(crate) fn read(path: &Path, browser: Browser) -> Result<Vec<Cookie>> {
   let db = crate::sqlite::open(path)?;
   let conn = &db.conn;
 
-  let keys = decrypt::keys(browser)?;
+  let keys = decrypt::keys(browser, path)?;
 
   let qs = "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, \
             is_httponly FROM cookies";
@@ -61,19 +61,19 @@ fn chrome_epoch(us: i64) -> i64 {
 }
 
 mod decrypt {
+  use std::path::Path;
+
   use crate::Result;
   use crate::browser::Browser;
 
   /// A profile's keys, picked by each value's version prefix: `v10`, and on Linux `v11`, whose key
   /// comes from the Secret Service at the first `v11` value, so a `v10` profile never asks for it.
-  #[cfg(any(target_os = "macos", target_os = "linux"))]
   pub(super) struct Keys {
     browser: Browser,
     v10: Vec<u8>,
     v11: std::cell::OnceCell<std::result::Result<Vec<u8>, String>>,
   }
 
-  #[cfg(any(target_os = "macos", target_os = "linux"))]
   impl Keys {
     fn get(&self, version: &[u8]) -> Result<&[u8]> {
       match version {
@@ -81,6 +81,13 @@ mod decrypt {
         b"v11" => {
           self.v11.get_or_init(|| v11_key(self.browser)).as_deref().map_err(|e| e.as_str().into())
         }
+        b"v20" => Err(
+          format!(
+            "{}: its cookies use App-Bound Encryption, which only the browser itself can decrypt",
+            self.browser
+          )
+          .into(),
+        ),
         _ => Err(
           format!(
             "{}: unknown cookie encryption '{}'",
@@ -92,9 +99,6 @@ mod decrypt {
       }
     }
   }
-
-  #[cfg(target_os = "windows")]
-  pub(super) enum Keys {}
 
   /// macOS Keychain entry (account, service) that holds a browser's Safe Storage key.
   #[cfg(target_os = "macos")]
@@ -115,7 +119,7 @@ mod decrypt {
 
   /// Read the browser's AES key from the macOS Keychain and stretch it via PBKDF2.
   #[cfg(target_os = "macos")]
-  pub(super) fn keys(browser: Browser) -> Result<Keys> {
+  pub(super) fn keys(browser: Browser, _db: &Path) -> Result<Keys> {
     use std::process::Command;
 
     let (account, service) = keychain_entry(browser)?;
@@ -130,15 +134,15 @@ mod decrypt {
     Ok(Keys { browser, v10: derive(password.as_bytes(), 1003), v11: Default::default() })
   }
 
-  /// macOS writes only `v10`.
-  #[cfg(target_os = "macos")]
+  /// macOS and Windows write only `v10`.
+  #[cfg(any(target_os = "macos", target_os = "windows"))]
   fn v11_key(browser: Browser) -> std::result::Result<Vec<u8>, String> {
     Err(format!("{browser}: unknown cookie encryption 'v11'"))
   }
 
   /// Linux `v10` uses the well-known fallback password `peanuts` for all chromium browsers.
   #[cfg(target_os = "linux")]
-  pub(super) fn keys(browser: Browser) -> Result<Keys> {
+  pub(super) fn keys(browser: Browser, _db: &Path) -> Result<Keys> {
     Ok(Keys { browser, v10: derive(b"peanuts", 1), v11: Default::default() })
   }
 
@@ -178,9 +182,61 @@ mod decrypt {
     Ok(derive(&password, 1))
   }
 
+  /// Chromium on Windows keeps its AES-256 key in the user-data directory's `Local State`, as
+  /// `os_crypt.encrypted_key`: `DPAPI` and the key protected for the signed-in user.
   #[cfg(target_os = "windows")]
-  pub(super) fn keys(_browser: Browser) -> Result<Keys> {
-    Err("chromium cookie decryption on Windows is not supported because current browsers use App-Bound Encryption".into())
+  pub(super) fn keys(browser: Browser, db: &Path) -> Result<Keys> {
+    use base64::Engine;
+
+    let state = db
+      .ancestors()
+      .skip(1)
+      .map(|dir| dir.join("Local State"))
+      .find(|path| path.is_file())
+      .ok_or_else(|| format!("{browser}: Local State not found above {}", db.display()))?;
+    let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&state)?)
+      .map_err(|e| format!("{}: {e}", state.display()))?;
+
+    let key = state
+      .pointer("/os_crypt/encrypted_key")
+      .and_then(serde_json::Value::as_str)
+      .and_then(|key| base64::engine::general_purpose::STANDARD.decode(key).ok())
+      .ok_or_else(|| format!("{browser}: no cookie key in Local State"))?;
+    let key = key.strip_prefix(b"DPAPI").ok_or_else(|| format!("{browser}: unknown cookie key"))?;
+    let key = dpapi(key).map_err(|e| format!("{browser}: cannot unprotect the cookie key: {e}"))?;
+    Ok(Keys { browser, v10: key, v11: Default::default() })
+  }
+
+  /// Unprotect data that DPAPI protected for the signed-in user.
+  #[cfg(target_os = "windows")]
+  fn dpapi(data: &[u8]) -> std::io::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CryptUnprotectData};
+
+    let len = u32::try_from(data.len()).map_err(std::io::Error::other)?;
+    let input = CRYPT_INTEGER_BLOB { cbData: len, pbData: data.as_ptr().cast_mut() };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    // SAFETY: `input` points to `data`, which DPAPI only reads; `output` is filled by the call.
+    let ok = unsafe {
+      CryptUnprotectData(
+        &input,
+        std::ptr::null_mut(),
+        std::ptr::null(),
+        std::ptr::null(),
+        std::ptr::null(),
+        0,
+        &mut output,
+      )
+    };
+    if ok == 0 {
+      return Err(std::io::Error::last_os_error());
+    }
+
+    // SAFETY: on success `output` holds `cbData` bytes the call allocated, ours to free.
+    let out = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    // SAFETY: `pbData` came from LocalAlloc in the call above and isn't used after this.
+    unsafe { LocalFree(output.pbData.cast()) };
+    Ok(out)
   }
 
   #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -212,16 +268,36 @@ mod decrypt {
 
   /// Newer Chromium prepends `SHA256(host_key)` (32 bytes) to the plaintext to
   /// bind a cookie to its domain. Strip it when present, leave older values as-is.
-  #[cfg(any(target_os = "macos", target_os = "linux"))]
   fn strip_domain_hash<'a>(domain: &str, pt: &'a [u8]) -> &'a [u8] {
     use sha2::{Digest, Sha256};
 
     if pt.len() >= 32 && pt[..32] == Sha256::digest(domain.as_bytes())[..] { &pt[32..] } else { pt }
   }
 
+  /// Decrypt an `encrypted_value` blob: AES-256-GCM after the version prefix and a 12-byte nonce,
+  /// or a whole DPAPI blob from before Chromium 80.
   #[cfg(target_os = "windows")]
-  pub(super) fn value(keys: &Keys, _domain: &str, _enc: &[u8]) -> Result<String> {
-    match *keys {}
+  pub(super) fn value(keys: &Keys, domain: &str, enc: &[u8]) -> Result<String> {
+    use aes_gcm::aead::{Aead, KeyInit};
+
+    if enc.starts_with(&[1, 0, 0, 0]) {
+      let pt = dpapi(enc).map_err(|e| format!("decrypt failed: {e}"))?;
+      return Ok(String::from_utf8_lossy(&pt).into_owned());
+    }
+
+    if enc.len() < 3 {
+      return Ok(String::new());
+    }
+
+    let (version, rest) = enc.split_at(3);
+    let key = keys.get(version)?;
+    let (nonce, ct) = rest.split_at_checked(12).ok_or("decrypt failed: value too short")?;
+    let pt = aes_gcm::Aes256Gcm::new_from_slice(key)
+      .map_err(|e| format!("cipher init failed: {e}"))?
+      .decrypt(nonce.try_into().map_err(|_| "decrypt failed: bad nonce")?, ct)
+      .map_err(|e| format!("decrypt failed: {e}"))?;
+
+    Ok(String::from_utf8_lossy(strip_domain_hash(domain, &pt)).into_owned())
   }
 
   #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
@@ -271,8 +347,11 @@ mod decrypt {
       let error = value(&keys(Err("no Secret Service".into())), "example.com", &enc).unwrap_err();
       assert_eq!(error.to_string(), "no Secret Service");
 
+      let error = value(&keys(Err(String::new())), "example.com", b"v99whatever").unwrap_err();
+      assert!(error.to_string().contains("unknown cookie encryption 'v99'"));
+
       let error = value(&keys(Err(String::new())), "example.com", b"v20whatever").unwrap_err();
-      assert!(error.to_string().contains("unknown cookie encryption 'v20'"));
+      assert!(error.to_string().contains("App-Bound Encryption"));
     }
 
     #[test]

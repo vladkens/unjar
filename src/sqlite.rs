@@ -41,7 +41,7 @@ impl TempCopy {
 
     let name = path.file_name().ok_or("invalid database path")?;
     let db = dir.path().join(name);
-    std::fs::copy(path, &db)?;
+    std::fs::copy(path, &db).map_err(|e| locked(path, e))?;
 
     // Copy the WAL/SHM sidecars if present so no committed writes are missed.
     for suffix in ["-wal", "-shm"] {
@@ -52,6 +52,17 @@ impl TempCopy {
     }
 
     Ok(Self { _dir: dir, db })
+  }
+}
+
+/// Chromium on Windows holds its cookie database exclusively while it runs.
+fn locked(path: &Path, e: std::io::Error) -> Error {
+  const ERROR_SHARING_VIOLATION: i32 = 32;
+  if cfg!(windows) && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
+    let path = path.display();
+    format!("{path}: the browser locks it while it runs; close the browser and try again").into()
+  } else {
+    e.into()
   }
 }
 

@@ -53,7 +53,7 @@ unjar -f header x.com               # as a Cookie: header value
 unjar -o cookies.txt x.com          # into a file
 ```
 
-Without `--browser`, `unjar` reads the default profile of your default browser, the one that opens links; when `unjar` doesn't support that browser or can't tell which it is, and on Linux and Windows, it reads Chrome. A `--profile` without `--browser` is looked up in every browser: a unique ID or name is enough, and `--browser` tells duplicates apart. A path may point to a profile directory or straight to its cookie database; for a copied or unknown path, add `--browser` so `unjar` picks the right decryption. The `header` format takes one domain and includes every cookie stored for it, without checking path, scheme or expiry; use cookies.txt or JSON for several domains or `all`.
+Without `--browser`, `unjar` reads the default profile of your default browser, the one that opens links; when `unjar` doesn't support that browser or can't tell which it is, and on Linux, it reads Chrome. A `--profile` without `--browser` is looked up in every browser: a unique ID or name is enough, and `--browser` tells duplicates apart. A path may point to a profile directory or straight to its cookie database; for a copied or unknown path, add `--browser` so `unjar` picks the right decryption. The `header` format takes one domain and includes every cookie stored for it, without checking path, scheme or expiry; use cookies.txt or JSON for several domains or `all`.
 
 ### Recipes
 
@@ -76,17 +76,19 @@ unjar -f header x.com | twscrape add_cookie my_account
 | Browser  | macOS | Linux | Windows |
 | -------- | :---: | :---: | :-----: |
 | Chrome   |  ✅   |  🟡   |   🚧    |
-| Chromium |  🟡   |  🟡   |   🚧    |
+| Chromium |  🟡   |  🟡   |   🟡    |
 | Edge     |  ✅   |  🟡   |   🚧    |
-| Brave    |  🟡   |  ✅   |   🚧    |
-| Vivaldi  |  🟡   |  ✅   |   🚧    |
-| Opera    |  🟡   |  🟡   |   🚧    |
+| Brave    |  🟡   |  ✅   |   🟡    |
+| Vivaldi  |  🟡   |  ✅   |   🟡    |
+| Opera    |  🟡   |  🟡   |   🟡    |
 | Arc      |  🟡   |   —   |   🚧    |
-| Helium   |  ✅   |  🟡   |   🚧    |
-| Firefox  |  ✅   |  🟡   |   🟡    |
+| Helium   |  ✅   |  🟡   |   ✅    |
+| Firefox  |  ✅   |  🟡   |   ✅    |
 | Safari   |  ✅   |   —   |    —    |
 
-Chrome, Edge, Helium, Firefox and Safari, with Safari's named profiles, are verified end to end on macOS, Brave and Vivaldi on Ubuntu with GNOME. On Linux, `unjar` reads the browser's cookie password from GNOME Keyring or another Secret Service and asks you to unlock the keyring as the browser does; KWallet on KDE isn't tested yet. Current Chromium-based browsers on Windows protect cookies with App-Bound Encryption that only the browser itself can decrypt; supporting them needs an explicit browser integration such as an extension, and `unjar` doesn't bypass it through elevation or process injection.
+Chrome, Edge, Helium, Firefox and Safari, with Safari's named profiles, are verified end to end on macOS, Brave and Vivaldi on Ubuntu with GNOME, Helium and Firefox on Windows 11. On Linux, `unjar` reads the browser's cookie password from GNOME Keyring or another Secret Service and asks you to unlock the keyring as the browser does; KWallet on KDE isn't tested yet.
+
+On Windows, Chrome and Edge protect cookies with App-Bound Encryption that only the browser itself can decrypt; supporting them needs an explicit browser integration such as an extension, and `unjar` doesn't bypass it through elevation or process injection. Other Chromium-based browsers lock their cookies while they run, so close the browser first.
 
 ## 📚 Library usage
 
