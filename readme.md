@@ -20,6 +20,7 @@
 - 📄 Netscape `cookies.txt` (curl, wget, yt-dlp), JSON, or a `Cookie:` header
 - 🎯 Pick a profile by ID, name, a unique part of it, or a path
 - 🧩 One domain, several, or every cookie of the profile
+- 🏷️ The browser's version, for a User-Agent that matches the cookies
 - 🦀 A Rust library without the CLI's dependencies
 
 ## 📥 Installation
@@ -42,6 +43,7 @@ cargo install --git https://github.com/vladkens/unjar
 
 ```sh
 unjar list                          # the browser profiles found on this machine
+unjar info                          # the profile it reads, with the browser's version
 unjar x.com                         # cookies for x.com from your default browser, as cookies.txt
 unjar x.com t.co                    # or for several domains
 unjar all                           # every cookie of the profile
@@ -111,7 +113,7 @@ let header = jar.to_header(); // or hand them straight to an HTTP client
 
 ## 🤝 Contributing
 
-Pull requests are welcome. When reporting a bug, include the output of `unjar list` and your browser's version.
+Pull requests are welcome. When reporting a bug, include the output of `unjar list`.
 
 ## 📝 License
 
