@@ -44,7 +44,7 @@ serde_json = "1.0.154"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 
-# Chromium cookie decryption, which Windows doesn't have.
+# Chromium cookie decryption on macOS and Linux: AES-128-CBC with a password-derived key.
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 aes = "0.9.4"
 cbc = { version = "0.2.1", features = ["alloc"] }
@@ -58,3 +58,11 @@ core-foundation = "0.10.1"
 # The Safe Storage password of Chromium's v11 cookies, over D-Bus without libdbus.
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = { version = "6.0.0", features = ["crypto-rust"] }
+
+# Chromium cookie decryption on Windows: AES-256-GCM with a DPAPI-protected key; the default
+# browser from the registry.
+[target.'cfg(target_os = "windows")'.dependencies]
+aes-gcm = "0.11.1"
+base64 = "0.23.1"
+sha2 = "0.11.1"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Registry"] }
