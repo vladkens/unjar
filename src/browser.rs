@@ -95,12 +95,18 @@ impl Browser {
     }
   }
 
-  pub(crate) fn cookie_db(&self) -> Result<PathBuf> {
-    match self.kind() {
-      Kind::Chromium | Kind::Firefox | Kind::Safari => {
-        default_profile(*self).map(|profile| profile.cookie_db)
-      }
-    }
+  /// Return the profile this browser uses by default, the one [`Browser::cookies`] reads: the one
+  /// the browser marks as default, or its only profile.
+  ///
+  /// # Examples
+  ///
+  /// ```no_run
+  /// let profile = unjar::Browser::Chrome.default_profile()?;
+  /// println!("{}: {:?}", profile.id(), profile.version());
+  /// # Ok::<(), unjar::Error>(())
+  /// ```
+  pub fn default_profile(&self) -> Result<Profile> {
+    default_profile(*self)
   }
 
   /// Select a profile in this browser by ID, name, unique partial match, or a path to a profile
@@ -139,7 +145,9 @@ impl Browser {
 impl Profile {
   /// Build a profile from a profile directory or a cookie database.
   pub fn from_path(browser: Browser, path: impl AsRef<Path>) -> Result<Self> {
-    let path = path.as_ref();
+    // Absolute, as the browser's own files are looked up in the folders above the profile.
+    let path = std::path::absolute(path)?;
+    let path = path.as_path();
     let (profile_path, cookie_db) = match browser.kind() {
       Kind::Chromium if path.is_file() => {
         if path.file_name().and_then(|name| name.to_str()) != Some("Cookies") {
@@ -253,6 +261,26 @@ impl Profile {
   pub fn is_default(&self) -> bool {
     self.is_default
   }
+
+  /// Return the version of the browser that last opened this profile, such as `159.0.8154.107`:
+  /// Chromium's for Chrome and Helium, maybe their own for other Chromium-based browsers.
+  ///
+  /// # Examples
+  ///
+  /// ```no_run
+  /// let profile = unjar::find_profile("Default")?;
+  /// if let Some(version) = profile.version() {
+  ///   println!("{} {version}", profile.browser());
+  /// }
+  /// # Ok::<(), unjar::Error>(())
+  /// ```
+  pub fn version(&self) -> Option<String> {
+    match self.browser.kind() {
+      Kind::Chromium => chromium_version(&self.path),
+      Kind::Firefox => firefox_version(&self.path),
+      Kind::Safari => safari_version(),
+    }
+  }
 }
 
 impl fmt::Display for Browser {
@@ -326,7 +354,7 @@ fn system_default_browser() -> Option<Browser> {
   let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
   let base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
   let name = wide("ProgId");
-  [r"UserChoiceLatest\ProgId", "UserChoice"].into_iter().find_map(|key| {
+  let id = [r"UserChoiceLatest\ProgId", "UserChoice"].into_iter().find_map(|key| {
     let key = wide(&format!(r"{base}\{key}"));
     let mut buf = [0u16; 256];
     let mut len = u32::try_from(size_of_val(&buf)).ok()?;
@@ -343,8 +371,10 @@ fn system_default_browser() -> Option<Browser> {
       )
     };
     let chars = (len as usize / 2).saturating_sub(1);
-    (status == 0).then(|| from_prog_id(&String::from_utf16_lossy(&buf[..chars]))).flatten()
-  })
+    (status == 0).then(|| String::from_utf16_lossy(&buf[..chars]))
+  })?;
+
+  from_prog_id(&id)
 }
 
 /// Linux isn't read: a desktop entry doesn't tell a native install from a Snap or Flatpak one,
@@ -630,6 +660,50 @@ fn chromium_default_profile_id(root: &Path) -> Option<String> {
   let data = std::fs::read_to_string(root.join("Local State")).ok()?;
   let value: serde_json::Value = serde_json::from_str(&data).ok()?;
   value.get("profile")?.get("last_used")?.as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+}
+
+/// Chromium writes `Last Version` to the user-data directory: the profile's parent, or the profile
+/// itself when it's kept there.
+fn chromium_version(profile: &Path) -> Option<String> {
+  [Some(profile), profile.parent()].into_iter().flatten().find_map(|dir| {
+    let version = std::fs::read_to_string(dir.join("Last Version")).ok()?;
+    let version = version.trim();
+    is_version(version).then(|| version.to_owned())
+  })
+}
+
+/// Firefox writes `LastVersion=146.0.1_20251208163447/20251208163447` to the profile's
+/// `compatibility.ini`.
+fn firefox_version(profile: &Path) -> Option<String> {
+  let contents = std::fs::read_to_string(profile.join("compatibility.ini")).ok()?;
+  let (_, values) =
+    parse_ini(&contents).into_iter().find(|(section, _)| section == "Compatibility")?;
+  let version = values.get("LastVersion")?.split('_').next()?;
+  is_version(version).then(|| version.to_owned())
+}
+
+fn safari_version() -> Option<String> {
+  #[cfg(target_os = "macos")]
+  {
+    let plist = std::fs::read_to_string("/Applications/Safari.app/Contents/Info.plist").ok()?;
+    plist_string(&plist, "CFBundleShortVersionString").filter(|version| is_version(version))
+  }
+  #[cfg(not(target_os = "macos"))]
+  None
+}
+
+/// Read a string value from an XML property list.
+#[cfg(any(target_os = "macos", test))]
+fn plist_string(plist: &str, key: &str) -> Option<String> {
+  let (_, rest) = plist.split_once(&format!("<key>{key}</key>"))?;
+  let (value, _) = rest.trim_start().strip_prefix("<string>")?.split_once("</string>")?;
+  Some(value.trim().to_owned())
+}
+
+/// A version starts with a digit and holds only letters, digits and dots, such as `146.0b3`.
+fn is_version(value: &str) -> bool {
+  value.starts_with(|c: char| c.is_ascii_digit())
+    && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
 }
 
 /// Return the first path in `candidates` that exists.
@@ -1054,6 +1128,51 @@ mod tests {
   }
 
   #[test]
+  fn reads_chromium_version_from_user_data_root() {
+    let dir = tempdir().unwrap();
+    profile(dir.path(), "Default", None, true);
+    let found = profiles_in_root(Browser::Chrome, dir.path());
+    assert_eq!(found[0].version(), None);
+
+    fs::write(dir.path().join("Last Version"), "159.0.8154.107\n").unwrap();
+    let found = profiles_in_root(Browser::Chrome, dir.path());
+    assert_eq!(found[0].version().as_deref(), Some("159.0.8154.107"));
+
+    let root = tempdir().unwrap();
+    fs::write(root.path().join("Cookies"), []).unwrap();
+    fs::write(root.path().join("Last Version"), "120.0.5543.161").unwrap();
+    let found = profiles_in_root(Browser::Opera, root.path());
+    assert_eq!(found[0].path(), root.path());
+    assert_eq!(found[0].version().as_deref(), Some("120.0.5543.161"));
+
+    fs::write(root.path().join("Last Version"), "<html>").unwrap();
+    assert_eq!(found[0].version(), None);
+  }
+
+  #[test]
+  fn reads_firefox_version_from_compatibility_ini() {
+    let dir = tempdir().unwrap();
+    firefox_profile(dir.path(), "abc.default-release");
+    let path = dir.path().join("Profiles/abc.default-release");
+    let profile = Profile::from_path(Browser::Firefox, &path).unwrap();
+    assert_eq!(profile.version(), None);
+
+    fs::write(
+      path.join("compatibility.ini"),
+      "[Compatibility]\nLastVersion=146.0.1_20251208163447/20251208163447\nLastOSABI=Darwin_aarch64-gcc3\n",
+    )
+    .unwrap();
+    assert_eq!(profile.version().as_deref(), Some("146.0.1"));
+  }
+
+  #[test]
+  fn reads_plist_strings() {
+    let plist = "<dict>\n\t<key>CFBundleName</key>\n\t<string>Safari</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>26.2</string>\n</dict>";
+    assert_eq!(plist_string(plist, "CFBundleShortVersionString").as_deref(), Some("26.2"));
+    assert_eq!(plist_string(plist, "CFBundleVersion"), None);
+  }
+
+  #[test]
   fn browser_names_round_trip() {
     for browser in Browser::all() {
       assert_eq!(browser.to_string().parse::<Browser>().unwrap(), browser);
@@ -1119,6 +1238,17 @@ mod tests {
     assert_eq!(from_dir.cookie_db(), db);
     assert_eq!(from_db.cookie_db(), db);
     assert_eq!(from_db.path(), path);
+  }
+
+  #[test]
+  fn explicit_relative_path_becomes_absolute() {
+    let cwd = std::env::current_dir().unwrap();
+    let dir = tempfile::tempdir_in(&cwd).unwrap();
+    profile(dir.path(), "custom", None, true);
+    let path = dir.path().join("custom");
+
+    let found = Profile::from_path(Browser::Chromium, path.strip_prefix(&cwd).unwrap()).unwrap();
+    assert_eq!(found.path(), path);
   }
 
   #[test]
