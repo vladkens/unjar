@@ -14,7 +14,7 @@
 unjar gives curl, yt-dlp and your scripts the session you already have in your browser. Log in once as usual, and it exports the site's cookies as a `cookies.txt` file, JSON or a `Cookie:` header. No browser extension, no cookies copied by hand.
 
 ```sh
-cargo install unjar
+brew install vladkens/tap/unjar
 unjar gitlab.com | curl -b - https://gitlab.com/api/v4/user    # as the user you're logged in as
 ```
 
@@ -32,6 +32,14 @@ unjar gitlab.com | curl -b - https://gitlab.com/api/v4/user    # as the user you
 Requires macOS, Linux or Windows.
 
 ## 📥 Installation
+
+Install with [Homebrew](https://brew.sh/):
+
+```sh
+brew install vladkens/tap/unjar
+```
+
+With Rust:
 
 ```sh
 cargo install unjar

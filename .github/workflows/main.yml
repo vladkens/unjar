@@ -77,7 +77,14 @@ jobs:
         with:
           name: merged-${{ github.run_attempt }}
           pattern: release-*
-      - uses: vladkens/actions/rust-publish@v1
+      - id: release
+        uses: vladkens/actions/rust-publish@v1
         with:
           artifact: merged-${{ github.run_attempt }}
           dev: false
+      - uses: vladkens/actions/homebrew-bump@v1
+        with:
+          tag: ${{ steps.release.outputs.tag }}
+          file: ${{ steps.release.outputs.files }}
+          tap: vladkens/homebrew-tap
+          token: ${{ secrets.HOMEBREW_REPO_TOKEN }}
