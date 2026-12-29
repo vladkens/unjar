@@ -73,6 +73,8 @@ jobs:
       # rust-publish takes one artifact
       - uses: actions/upload-artifact/merge@v7
         with:
-          name: release
+          name: merged-${{ github.run_attempt }}
           pattern: release-*
       - uses: vladkens/actions/rust-publish@v1
+        with:
+          artifact: merged-${{ github.run_attempt }}
