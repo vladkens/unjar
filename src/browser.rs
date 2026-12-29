@@ -145,7 +145,9 @@ impl Browser {
 impl Profile {
   /// Build a profile from a profile directory or a cookie database.
   pub fn from_path(browser: Browser, path: impl AsRef<Path>) -> Result<Self> {
-    let path = path.as_ref();
+    // Absolute, as the browser's own files are looked up in the folders above the profile.
+    let path = std::path::absolute(path)?;
+    let path = path.as_path();
     let (profile_path, cookie_db) = match browser.kind() {
       Kind::Chromium if path.is_file() => {
         if path.file_name().and_then(|name| name.to_str()) != Some("Cookies") {
@@ -352,7 +354,7 @@ fn system_default_browser() -> Option<Browser> {
   let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
   let base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
   let name = wide("ProgId");
-  [r"UserChoiceLatest\ProgId", "UserChoice"].into_iter().find_map(|key| {
+  let id = [r"UserChoiceLatest\ProgId", "UserChoice"].into_iter().find_map(|key| {
     let key = wide(&format!(r"{base}\{key}"));
     let mut buf = [0u16; 256];
     let mut len = u32::try_from(size_of_val(&buf)).ok()?;
@@ -369,8 +371,10 @@ fn system_default_browser() -> Option<Browser> {
       )
     };
     let chars = (len as usize / 2).saturating_sub(1);
-    (status == 0).then(|| from_prog_id(&String::from_utf16_lossy(&buf[..chars]))).flatten()
-  })
+    (status == 0).then(|| String::from_utf16_lossy(&buf[..chars]))
+  })?;
+
+  from_prog_id(&id)
 }
 
 /// Linux isn't read: a desktop entry doesn't tell a native install from a Snap or Flatpak one,
@@ -1234,6 +1238,17 @@ mod tests {
     assert_eq!(from_dir.cookie_db(), db);
     assert_eq!(from_db.cookie_db(), db);
     assert_eq!(from_db.path(), path);
+  }
+
+  #[test]
+  fn explicit_relative_path_becomes_absolute() {
+    let cwd = std::env::current_dir().unwrap();
+    let dir = tempfile::tempdir_in(&cwd).unwrap();
+    profile(dir.path(), "custom", None, true);
+    let path = dir.path().join("custom");
+
+    let found = Profile::from_path(Browser::Chromium, path.strip_prefix(&cwd).unwrap()).unwrap();
+    assert_eq!(found.path(), path);
   }
 
   #[test]
