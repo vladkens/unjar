@@ -142,37 +142,40 @@ mod decrypt {
     Ok(Keys { browser, v10: derive(b"peanuts", 1), v11: Default::default() })
   }
 
-  /// The `application` attribute of the browser's Safe Storage item in the Secret Service: Chrome
+  /// The browser's Safe Storage item in the Secret Service: its `application` attribute in GNOME
+  /// Keyring, its `server` and `user` in KWallet, which has the folder and the entry there. Chrome
   /// and Vivaldi share Chrome's, and browsers built without their own branding share Chromium's.
   #[cfg(target_os = "linux")]
-  fn keyring_application(browser: Browser) -> &'static str {
+  fn keyring_item(browser: Browser) -> (&'static str, &'static str, &'static str) {
     match browser {
-      Browser::Chrome | Browser::Vivaldi => "chrome",
-      Browser::Brave => "brave",
-      _ => "chromium",
+      Browser::Chrome | Browser::Vivaldi => ("chrome", "Chrome Keys", "Chrome Safe Storage"),
+      Browser::Brave => ("brave", "Brave Keys", "Brave Safe Storage"),
+      _ => ("chromium", "Chromium Keys", "Chromium Safe Storage"),
     }
   }
 
-  /// Read the browser's Safe Storage password from the Secret Service (GNOME Keyring, or KWallet
-  /// with its Secret Service on), unlocking the keyring if it's locked, as the browser does.
+  /// Read the browser's Safe Storage password from the Secret Service (GNOME Keyring or KWallet),
+  /// unlocking the keyring if it's locked, as the browser does.
   #[cfg(target_os = "linux")]
   fn v11_key(browser: Browser) -> std::result::Result<Vec<u8>, String> {
     use secret_service::EncryptionType;
     use secret_service::blocking::SecretService;
 
-    let application = keyring_application(browser);
+    let (application, server, user) = keyring_item(browser);
     let fail = |reason: &dyn std::fmt::Display| {
-      format!(
-        "{browser}: its v11 cookies need the Safe Storage password from the Secret Service \
-         (application '{application}'): {reason}"
-      )
+      format!("{browser}: its v11 cookies need '{user}' from the Secret Service: {reason}")
     };
 
     let service = SecretService::connect(EncryptionType::Dh).map_err(|e| fail(&e))?;
-    let found = service
-      .search_items(std::collections::HashMap::from([("application", application)]))
-      .map_err(|e| fail(&e))?;
-    let item = found.unlocked.first().or(found.locked.first()).ok_or_else(|| fail(&"not found"))?;
+    let queries: [&[_]; 2] =
+      [&[("application", application)], &[("server", server), ("user", user)]];
+    let mut item = None;
+    for query in queries {
+      let found = service.search_items(query.iter().copied().collect()).map_err(|e| fail(&e))?;
+      item = item.or(found.unlocked.into_iter().chain(found.locked).next());
+    }
+
+    let item = item.ok_or_else(|| fail(&"not found"))?;
     item.unlock().map_err(|e| fail(&e))?;
     let password = item.get_secret().map_err(|e| fail(&e))?;
     Ok(derive(&password, 1))
