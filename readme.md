@@ -71,7 +71,7 @@ unjar -f header x.com          # as a Cookie: header value, for one domain
 unjar -o cookies.txt x.com     # into a file
 ```
 
-`unjar --help` has each option's details. On Linux, and where your default browser isn't supported, unjar reads Chrome.
+`unjar help` lists the options. On Linux, and where your default browser isn't supported, unjar reads Chrome.
 
 ### Recipes
 

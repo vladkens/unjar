@@ -7,7 +7,8 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
-use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::builder::styling::{AnsiColor, Style, Styles};
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use comfy_table::presets::NOTHING;
 use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table};
 use unjar::{Browser, CookieJar, Profile, Result, find_profile, profiles};
@@ -22,33 +23,37 @@ enum Format {
   Header,
 }
 
-/// Read and export cookies from local browser profiles.
 #[derive(Debug, Parser)]
-#[command(name = "unjar", version, about, args_conflicts_with_subcommands = true)]
+#[command(name = "unjar", version, styles = STYLES, override_help = help())]
+#[command(args_conflicts_with_subcommands = true, disable_help_flag = true)]
 struct Cli {
   #[command(subcommand)]
   command: Option<Command>,
 
   #[command(flatten)]
   export: Export,
+
+  #[arg(short, long, global = true, hide = true, action = ArgAction::Help)]
+  help: Option<bool>,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-  /// List discovered browser profiles
+  /// List the browser profiles on this machine
+  #[command(alias = "ls")]
   List,
-  /// Show the profile cookies are read from, with its browser's version
+  /// Show the profile unjar reads, with its browser's version
   Info(Info),
 }
 
 #[derive(Debug, Args)]
 struct Select {
-  /// Browser to use (without --profile: the default browser on macOS and Windows, else chrome)
-  #[arg(short, long)]
+  /// Browser to read, else your default one (on Linux Chrome)
+  #[arg(short, long, value_name = "name")]
   browser: Option<Browser>,
 
-  /// Profile ID, name, a unique part of it, or a path (a copied one needs --browser)
-  #[arg(short, long)]
+  /// Profile by its ID, name or path (a copy's path needs -b)
+  #[arg(short, long, value_name = "name")]
   profile: Option<String>,
 }
 
@@ -80,10 +85,47 @@ struct Export {
   output: Option<PathBuf>,
 }
 
+/// As in the help below: bold headings, cyan for what is typed.
+const STYLES: Styles = Styles::styled()
+  .header(Style::new().bold())
+  .usage(Style::new().bold())
+  .literal(AnsiColor::Cyan.on_default())
+  .placeholder(AnsiColor::Cyan.on_default());
+
+/// `unjar help`, within 80 columns; clap takes the colors out where the output is no terminal.
+fn help() -> String {
+  let bold = |x: &str| format!("\x1b[1m{x}\x1b[0m");
+  let row =
+    |(name, what): &(&str, &str), width| format!("  \x1b[36m{name:<width$}\x1b[0m  {what}\n");
+
+  let commands = [
+    ("list", "List the browser profiles on this machine"),
+    ("info", "Show the profile unjar reads, with its browser's version"),
+  ];
+  let options = [
+    ("-b, --browser <name>", "Browser to read, else your default one (on Linux Chrome)"),
+    ("-p, --profile <name>", "Profile by its ID, name or path (a copy's path needs -b)"),
+    ("-f, --format <kind>", "netscape (cookies.txt, the default), json or header"),
+    ("-o, --output <file>", "Write to a file instead of the terminal"),
+  ];
+
+  format!(
+    "{} {}: your browser's cookies for curl, yt-dlp and scripts\n\n{} unjar <domain>... [options], \
+     or unjar all for every cookie\n\n{}\n{}\n{}\n{}\nDocs: {}",
+    bold("unjar"),
+    env!("CARGO_PKG_VERSION"),
+    bold("Usage:"),
+    bold("Commands:"),
+    commands.iter().map(|x| row(x, 4)).collect::<String>(),
+    bold("Options:"),
+    options.iter().map(|x| row(x, 20)).collect::<String>(),
+    env!("CARGO_PKG_REPOSITORY"),
+  )
+}
+
 fn main() -> Result<()> {
   if std::env::args_os().len() == 1 {
     Cli::command().print_help()?;
-    println!();
     return Ok(());
   }
 
@@ -154,7 +196,7 @@ fn export(args: Export) -> Result<()> {
   }
 
   if let Some(command) =
-    args.domains.iter().find(|domain| ["list", "info"].contains(&domain.as_str()))
+    args.domains.iter().find(|domain| ["list", "ls", "info"].contains(&domain.as_str()))
   {
     return Err(
       format!("`{command}` is a command and cannot be combined with export arguments").into(),
@@ -229,8 +271,33 @@ mod tests {
 
   #[test]
   fn list_is_a_subcommand() {
-    let cli = Cli::try_parse_from(["unjar", "list"]).unwrap();
-    assert!(matches!(cli.command, Some(Command::List)));
+    for name in ["list", "ls"] {
+      let cli = Cli::try_parse_from(["unjar", name]).unwrap();
+      assert!(matches!(cli.command, Some(Command::List)), "{name}");
+    }
+  }
+
+  #[test]
+  fn help_fits_80_columns() {
+    for args in
+      [&["-h"][..], &["--help"], &["help"], &["list", "-h"], &["info", "-h"], &["help", "info"]]
+    {
+      let error = Cli::try_parse_from(["unjar"].iter().chain(args)).unwrap_err();
+      assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp, "{args:?}");
+
+      for line in error.render().to_string().lines() {
+        assert!(line.chars().count() <= 80, "{args:?}: wider than 80 columns: {line}");
+      }
+    }
+  }
+
+  #[test]
+  fn help_names_every_option() {
+    let help = help();
+    for arg in Cli::command().get_arguments().filter(|x| !x.is_positional() && !x.is_hide_set()) {
+      let long = format!("--{} ", arg.get_long().unwrap());
+      assert!(help.contains(&long), "{long}");
+    }
   }
 
   #[test]
