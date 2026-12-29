@@ -1,3 +1,17 @@
+## v0.4.1 – 2026-12-29
+
+### Features
+
+- Added `unjar ls`, the same as `unjar list`
+
+### Improvements
+
+- Improved the help: shorter, in color and within 80 columns, for `unjar list` and `unjar info` too
+
+**Full Changelog**: https://github.com/vladkens/unjar/compare/v0.4.0...v0.4.1
+
+---
+
 ## v0.4.0 – 2026-12-29
 
 ### Breaking Changes
