@@ -16,7 +16,7 @@
 ## 🌟 Features
 
 - 🌐 Chrome, Chromium, Edge, Brave, Vivaldi, Opera, Arc, Helium, Firefox and Safari, with their profiles found for you
-- 🔓 Decrypts Chromium cookies with the key from the macOS Keychain
+- 🔓 Decrypts Chromium cookies with the key from the macOS Keychain, GNOME Keyring, KWallet or Windows
 - 📄 Netscape `cookies.txt` (curl, wget, yt-dlp), JSON, or a `Cookie:` header
 - 🎯 Pick a profile by ID, name, a unique part of it, or a path
 - 🧩 One domain, several, or every cookie of the profile
@@ -25,7 +25,7 @@
 
 ## 📥 Installation
 
-Download the binary for macOS (Apple Silicon) from the [latest release](https://github.com/vladkens/unjar/releases/latest) and put `unjar` into a folder on your `PATH`, such as `~/.local/bin`. Or build it with Rust:
+Download the binary for macOS (Apple Silicon), Linux or Windows from the [latest release](https://github.com/vladkens/unjar/releases/latest) and put `unjar` into a folder on your `PATH`, such as `~/.local/bin`. Or build it with Rust:
 
 ```sh
 cargo install unjar
@@ -33,7 +33,7 @@ cargo install unjar
 
 ### Newest version
 
-This readme follows main, which may be ahead of the latest release. The binary of main is in the [dev release](https://github.com/vladkens/unjar/releases/tag/dev), or build it with Rust:
+This readme follows main, which may be ahead of the latest release. Build main with Rust:
 
 ```sh
 cargo install --git https://github.com/vladkens/unjar
