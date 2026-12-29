@@ -1,3 +1,6 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! Safari's `Cookies.binarycookies`.
+
 use std::path::Path;
 
 use crate::cookie::Cookie;

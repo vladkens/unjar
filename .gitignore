@@ -1,5 +1,6 @@
-.claude/
-.DS_Store
 target/
+.claude/
+.worktrees/
+.DS_Store
 3rd/
 notes.md

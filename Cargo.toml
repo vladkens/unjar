@@ -6,7 +6,6 @@ description = "Read and export cookies from local browser profiles. CLI and Rust
 authors = ["vladkens"]
 license = "MIT"
 repository = "https://github.com/vladkens/unjar"
-homepage = "https://github.com/vladkens/unjar"
 documentation = "https://docs.rs/unjar"
 readme = "readme.md"
 include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/changelog.md", "/readme.md"]

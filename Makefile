@@ -1,27 +1,27 @@
 .PHONY: prepare check test build update clean
 
-LINT := uv run --script https://raw.githubusercontent.com/vladkens/lint/main/rust.py
+LINT := $(wildcard $(HOME)/.claude/skills/code-as-me-rs/scripts/lint.py)
+# Not --release: its LTO makes a cold test run six times longer.
+CARGO_FLAGS := --locked
 
 prepare:
 	cargo +nightly fmt
-	$(LINT) fix
-	cargo clippy --fix --all-targets --locked --allow-dirty -- -D warnings
-	cargo check --release --locked
-	cargo check --lib --no-default-features --locked
+	$(if $(LINT),$(LINT) fix)
+	cargo clippy $(CARGO_FLAGS) --fix --all-targets --allow-dirty --allow-no-vcs -- -D warnings
 
 check:
 	cargo +nightly fmt --check
-	cargo clippy --all-targets --locked -- -D warnings
+	cargo clippy $(CARGO_FLAGS) --all-targets -- -D warnings
+	cargo clippy $(CARGO_FLAGS) --lib --no-default-features -- -D warnings
+	RUSTDOCFLAGS="-D warnings" cargo doc $(CARGO_FLAGS) --lib --no-default-features --no-deps
 	$(LINT)
-	cargo check --release --locked
-	cargo check --lib --no-default-features --locked
 
 test:
-	cargo test --locked
-	cargo test --lib --no-default-features --locked
+	cargo test $(CARGO_FLAGS)
+	cargo test $(CARGO_FLAGS) --lib --no-default-features
 
 build:
-	cargo build --release --locked
+	cargo build $(CARGO_FLAGS) --release
 	ls -lh target/release/unjar
 
 update:

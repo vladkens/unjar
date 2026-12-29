@@ -1,3 +1,6 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! Browsers, where each keeps its profiles, and the choice of one: by default, name or path.
+
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -6,9 +9,6 @@ use std::str::FromStr;
 use crate::{Error, Result};
 
 /// A browser whose local profiles unjar can discover.
-///
-/// Chromium-family variants share a cookie format but use distinct profile locations and decryption
-/// credentials.
 #[expect(missing_docs, reason = "a variant is the browser it names")]
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,8 +71,7 @@ impl Browser {
     ALL.into_iter()
   }
 
-  /// Return the system's default web browser, the one that opens `https` links on macOS and
-  /// Windows, if unjar supports it; `None` on Linux. A Mac that never changed it has Safari.
+  /// Return the browser that opens `https` links, if unjar supports it; always `None` on Linux.
   ///
   /// # Examples
   ///
@@ -95,8 +94,7 @@ impl Browser {
     }
   }
 
-  /// Return the profile this browser uses by default, the one [`Browser::cookies`] reads: the one
-  /// the browser marks as default, or its only profile.
+  /// Return the profile [`Browser::cookies`] reads: the browser's default one, or its only one.
   ///
   /// # Examples
   ///
@@ -109,8 +107,7 @@ impl Browser {
     default_profile(*self)
   }
 
-  /// Select a profile in this browser by ID, name, unique partial match, or a path to a profile
-  /// directory or its cookie database.
+  /// Select a profile by ID, name, a unique part of it, or a path to its folder or database.
   ///
   /// # Examples
   ///
@@ -262,8 +259,7 @@ impl Profile {
     self.is_default
   }
 
-  /// Return the version of the browser that last opened this profile, such as `159.0.8154.107`:
-  /// Chromium's for Chrome and Helium, maybe their own for other Chromium-based browsers.
+  /// Return the version that last opened this profile; Helium and Vivaldi give Chromium's.
   ///
   /// # Examples
   ///
@@ -345,8 +341,7 @@ fn system_default_browser() -> Option<Browser> {
   from_bundle_id(&id.to_string())
 }
 
-/// Windows keeps the `https` handler's ProgId in `UserChoiceLatest` since 11 24H2, in `UserChoice`
-/// before.
+/// Windows 11 24H2 and newer keep the choice in `UserChoiceLatest`, older ones in `UserChoice`.
 #[cfg(target_os = "windows")]
 fn system_default_browser() -> Option<Browser> {
   use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
@@ -377,9 +372,7 @@ fn system_default_browser() -> Option<Browser> {
   from_prog_id(&id)
 }
 
-/// Linux isn't read: a desktop entry doesn't tell a native install from a Snap or Flatpak one,
-/// whose profiles live elsewhere (Fedora's native Firefox is `org.mozilla.firefox`, like the
-/// Flatpak).
+/// A Linux desktop entry doesn't tell a native install from a Snap or Flatpak, with other folders.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn system_default_browser() -> Option<Browser> {
   None
@@ -403,8 +396,7 @@ fn from_prog_id(id: &str) -> Option<Browser> {
   })
 }
 
-/// Map a macOS bundle ID to its browser; LaunchServices may return them lowercased. Beta and other
-/// channels keep their profiles elsewhere, so they don't match.
+/// Map a macOS bundle ID, in any case, to its browser; Beta and other channels don't match.
 #[cfg(any(target_os = "macos", test))]
 fn from_bundle_id(id: &str) -> Option<Browser> {
   Some(match id.to_ascii_lowercase().as_str() {
@@ -455,8 +447,7 @@ pub fn profiles() -> Vec<Profile> {
   profiles
 }
 
-/// Select a discovered profile of any browser by ID, name, unique partial match, or known path;
-/// [`Browser::find_profile`] selects in one browser, by any path too.
+/// Select a discovered profile of any browser by ID, name, a unique part of it, or its path.
 ///
 /// # Examples
 ///
@@ -618,8 +609,7 @@ fn profiles_in_root(browser: Browser, root: &Path) -> Vec<Profile> {
     })
     .collect();
 
-  // Some browsers, such as Opera, keep their only profile in the user-data directory itself; treat
-  // it as `Default` unless a `Default` subdirectory already holds one.
+  // Opera may keep its only profile in the user-data directory itself.
   if !profiles.iter().any(|profile| profile.id == "Default")
     && let Some(cookie_db) = profile_cookie_db(root)
   {
@@ -662,8 +652,7 @@ fn chromium_default_profile_id(root: &Path) -> Option<String> {
   value.get("profile")?.get("last_used")?.as_str().filter(|id| !id.is_empty()).map(str::to_owned)
 }
 
-/// Chromium writes `Last Version` to the user-data directory: the profile's parent, or the profile
-/// itself when it's kept there.
+/// `Last Version` is in the user-data directory: the profile's parent, or the profile, as Opera's.
 fn chromium_version(profile: &Path) -> Option<String> {
   [Some(profile), profile.parent()].into_iter().flatten().find_map(|dir| {
     let version = std::fs::read_to_string(dir.join("Last Version")).ok()?;
@@ -672,8 +661,7 @@ fn chromium_version(profile: &Path) -> Option<String> {
   })
 }
 
-/// Firefox writes `LastVersion=146.0.1_20251208163447/20251208163447` to the profile's
-/// `compatibility.ini`.
+/// `compatibility.ini` has `LastVersion=146.0.1_20251208163447/20251208163447`.
 fn firefox_version(profile: &Path) -> Option<String> {
   let contents = std::fs::read_to_string(profile.join("compatibility.ini")).ok()?;
   let (_, values) =

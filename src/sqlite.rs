@@ -1,3 +1,6 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! A browser's SQLite database opened while the browser uses it.
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -12,8 +15,7 @@ pub(crate) struct Db {
   _temp: Option<TempCopy>,
 }
 
-/// Open a browser cookie database read-only, keeping SQLite's locking and WAL so the browser
-/// writes on; one locked, as on Windows, is read from a temporary copy with its `-wal` and `-shm`.
+/// Open a browser's database read-only while it writes on; a locked one is read from a copy.
 pub(crate) fn open(path: &Path) -> Result<Db> {
   match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
     Ok(conn) => Ok(Db { conn, _temp: None }),
@@ -23,8 +25,7 @@ pub(crate) fn open(path: &Path) -> Result<Db> {
 
 pub(crate) fn open_copy(path: &Path) -> Result<Db> {
   let temp = TempCopy::of(path)?;
-  // The copy is ours alone, so a normal read-write open is safe and lets SQLite
-  // replay the copied WAL to surface the latest committed cookies.
+  // Read-write, so SQLite replays the copied WAL.
   let conn = Connection::open(&temp.db).map_err(Error::database)?;
   Ok(Db { conn, _temp: Some(temp) })
 }

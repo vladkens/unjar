@@ -11,61 +11,69 @@
 
 </div>
 
-`unjar` reads the cookies of a browser profile on your machine and exports them as a `cookies.txt` file, JSON or a `Cookie:` header. Log in once in your browser, then give that session to curl, yt-dlp or your own script, without copying cookies by hand or a browser extension. Use it as a command-line tool or as a Rust library.
+unjar gives curl, yt-dlp and your scripts the session you already have in your browser. Log in once as usual, and it exports the site's cookies as a `cookies.txt` file, JSON or a `Cookie:` header. No browser extension, no cookies copied by hand.
+
+```sh
+cargo install unjar
+unjar gitlab.com | curl -b - https://gitlab.com/api/v4/user    # as the user you're logged in as
+```
 
 ## 🌟 Features
 
-- 🌐 Chrome, Chromium, Edge, Brave, Vivaldi, Opera, Arc, Helium, Firefox and Safari, with their profiles found for you
-- 🔓 Decrypts Chromium cookies with the key from the macOS Keychain, GNOME Keyring, KWallet or Windows
-- 📄 Netscape `cookies.txt` (curl, wget, yt-dlp), JSON, or a `Cookie:` header
-- 🎯 Pick a profile by ID, name, a unique part of it, or a path
+- 🌐 **Ten browsers**: Chrome, Edge, Brave, Firefox, Safari, Helium and [others](#-supported-browsers)
+- 🔓 **Decrypts Chromium's cookies** by the key in the Keychain, GNOME Keyring, KWallet or Windows
+- 🧭 Reads your default browser unless told otherwise
+- 🎯 Another profile by its ID, name, a unique part of it, or a path
+- 📄 `cookies.txt` for curl, wget and yt-dlp, JSON, or a `Cookie:` header
 - 🧩 One domain, several, or every cookie of the profile
 - 🏷️ The browser's version, for a User-Agent that matches the cookies
-- 🦀 A Rust library without the CLI's dependencies
+- 🦀 **A Rust library** without the command line's dependencies
+
+Requires macOS, Linux or Windows.
 
 ## 📥 Installation
-
-Download the binary for macOS (Apple Silicon), Linux or Windows from the [latest release](https://github.com/vladkens/unjar/releases/latest) and put `unjar` into a folder on your `PATH`, such as `~/.local/bin`. Or build it with Rust:
 
 ```sh
 cargo install unjar
 ```
 
-### Newest version
+Or download the binary for macOS (Apple silicon), Linux or Windows from the [latest release](https://github.com/vladkens/unjar/releases/latest) and put it into a folder on your `PATH`.
 
-This readme follows main, which may be ahead of the latest release. Build main with Rust:
+<details>
+<summary>Build from the sources</summary>
 
 ```sh
-cargo install --git https://github.com/vladkens/unjar
+git clone https://github.com/vladkens/unjar && cd unjar
+make build && cp target/release/unjar ~/.local/bin/
 ```
+
+</details>
 
 ## 🚀 Usage
 
 ```sh
-unjar list                          # the browser profiles found on this machine
-unjar info                          # the profile it reads, with the browser's version
-unjar x.com                         # cookies for x.com from your default browser, as cookies.txt
-unjar x.com t.co                    # or for several domains
-unjar all                           # every cookie of the profile
-unjar -p Work x.com                 # from another profile, by ID or name
-unjar -b firefox x.com              # from another browser
-unjar -b chromium -p /path/to/profile x.com   # from a profile directory or cookie database
-unjar -f json x.com                 # as JSON
-unjar -f header x.com               # as a Cookie: header value
-unjar -o cookies.txt x.com          # into a file
+unjar list                     # the browser profiles on this machine
+unjar info                     # the profile it reads, with the browser's version
+unjar x.com                    # x.com's cookies from your default browser, as cookies.txt
+unjar x.com t.co               # several domains; all: every cookie of the profile
+unjar -b firefox x.com         # from another browser
+unjar -p Work x.com            # from another profile, by its ID, name or path
+unjar -f json x.com            # as JSON
+unjar -f header x.com          # as a Cookie: header value, for one domain
+unjar -o cookies.txt x.com     # into a file
 ```
 
-Without `--browser`, `unjar` reads the default profile of your default browser, the one that opens links; when `unjar` doesn't support that browser or can't tell which it is, and on Linux, it reads Chrome. A `--profile` without `--browser` is looked up in every browser: a unique ID or name is enough, and `--browser` tells duplicates apart. A path may point to a profile directory or straight to its cookie database; for a copied or unknown path, add `--browser` so `unjar` picks the right decryption. The `header` format takes one domain and includes every cookie stored for it, without checking path, scheme or expiry; use cookies.txt or JSON for several domains or `all`.
+`unjar --help` has each option's details. On Linux, and where your default browser isn't supported, unjar reads Chrome.
 
 ### Recipes
 
-Send your browser session to an API with curl, here the GitLab user you are logged in as (`-b -` reads cookies.txt from stdin):
+A video only your account can watch, with [yt-dlp](https://github.com/yt-dlp/yt-dlp):
 
 ```sh
-unjar gitlab.com | curl -b - https://gitlab.com/api/v4/user
+unjar -o cookies.txt youtube.com && yt-dlp --cookies cookies.txt <url>
 ```
 
-Add an X account to [twscrape](https://github.com/vladkens/twscrape) from your browser's login; `my_account` is twscrape's local name for it, and the cookies include the `auth_token` and `ct0` it needs:
+An X account for [twscrape](https://github.com/vladkens/twscrape), under the name `my_account`:
 
 ```sh
 unjar -f header x.com | twscrape add_cookie my_account
@@ -88,11 +96,11 @@ unjar -f header x.com | twscrape add_cookie my_account
 | Firefox  |  ✅   |  🟡   |   ✅    |
 | Safari   |  ✅   |   —   |    —    |
 
-Chrome, Edge, Helium, Firefox and Safari, with Safari's named profiles, are verified end to end on macOS, Brave and Vivaldi on Ubuntu with GNOME and KDE, Helium and Firefox on Windows 11. On Linux, `unjar` reads the browser's cookie password from GNOME Keyring or KWallet and asks you to unlock it as the browser does.
+- **macOS** asks you to allow access to the browser's key in your Keychain.
+- **Linux** asks you to unlock GNOME Keyring or KWallet, if it's locked.
+- **Windows** lets only Chrome and Edge themselves decrypt their cookies, and unjar doesn't work around that. Close other Chromium-based browsers first: they lock their cookies while they run.
 
-On Windows, Chrome and Edge protect cookies with App-Bound Encryption that only the browser itself can decrypt; supporting them needs an explicit browser integration such as an extension, and `unjar` doesn't bypass it through elevation or process injection. Other Chromium-based browsers lock their cookies while they run, so close the browser first.
-
-## 📚 Library usage
+## 📚 Library
 
 ```sh
 cargo add unjar --no-default-features
@@ -111,11 +119,11 @@ for c in jar.iter() {
 let header = jar.to_header(); // or hand them straight to an HTTP client
 ```
 
-`--no-default-features` leaves out the command line and its dependencies. The [API docs](https://docs.rs/unjar) have the details.
+`--no-default-features` leaves out the command line. The API is on [docs.rs](https://docs.rs/unjar).
 
 ## 🤝 Contributing
 
-Pull requests are welcome. When reporting a bug, include the output of `unjar list`.
+Pull requests are welcome, including ones made with agents: point yours at [AGENTS.md](AGENTS.md).
 
 ## 📝 License
 

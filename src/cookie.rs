@@ -1,8 +1,9 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! A cookie, a set of them filtered by domain, and its export as cookies.txt, JSON or a header.
+
 use serde::{Deserialize, Serialize};
 
 /// A single cookie extracted from a browser store.
-///
-/// `expires` is a unix timestamp in seconds; `0` marks a session cookie.
 #[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cookie {
@@ -82,16 +83,12 @@ impl CookieJar {
     self.cookies.iter()
   }
 
-  /// Keep cookies whose stored domain matches `host`.
-  ///
-  /// This does not evaluate URL path, scheme, expiration, or other request attributes.
+  /// Keep cookies whose domain matches `host`; path, scheme and expiry aren't checked.
   pub fn domain(&self, host: &str) -> Self {
     self.domains(&[host])
   }
 
-  /// Keep cookies whose stored domain matches any of `hosts`.
-  ///
-  /// This does not evaluate URL path, scheme, expiration, or other request attributes.
+  /// Keep cookies whose domain matches any of `hosts`; path, scheme and expiry aren't checked.
   pub fn domains(&self, hosts: &[&str]) -> Self {
     let hosts: Vec<_> = hosts.iter().map(|host| host.trim_start_matches('.')).collect();
     Self {
@@ -169,8 +166,7 @@ mod tests {
 
   #[test]
   fn domain_cookie_matches_host_and_subdomains() {
-    // querying api.x.com gets the .x.com domain cookie plus its own host-only one,
-    // but never the host-only cookie scoped to the parent x.com.
+    // .x.com's domain cookie and its own host-only one, never the parent's host-only one
     let jar = sample().domain("api.x.com");
     let names: Vec<_> = jar.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["ct0", "auth_token"]);

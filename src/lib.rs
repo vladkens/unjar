@@ -1,3 +1,4 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
 #![warn(missing_docs)]
 
 //! Read and export cookies from local browser profiles.
@@ -26,7 +27,6 @@ mod safari;
 mod sqlite;
 
 use browser::Kind;
-
 pub use browser::{Browser, Profile, find_profile, profiles};
 pub use cookie::{Cookie, CookieJar};
 pub use error::{DatabaseError, Error, Result};
