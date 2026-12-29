@@ -43,8 +43,10 @@ jobs:
       - run: make test
 
   build:
+    name: build ${{ matrix.os }}
     if: "github.event_name == 'workflow_dispatch' || startsWith(github.event.pull_request.title, 'release: v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))"
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest
@@ -78,3 +80,4 @@ jobs:
       - uses: vladkens/actions/rust-publish@v1
         with:
           artifact: merged-${{ github.run_attempt }}
+          dev: false
