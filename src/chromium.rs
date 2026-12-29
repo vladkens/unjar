@@ -118,21 +118,21 @@ mod decrypt {
     })
   }
 
-  /// Read the browser's AES key from the macOS Keychain and stretch it via PBKDF2.
+  /// Read the key in-process: `security`, which any program can run, would get the "Always Allow".
   #[cfg(target_os = "macos")]
   pub(super) fn keys(browser: Browser, _db: &Path) -> Result<Keys> {
-    use std::process::Command;
+    use security_framework::passwords::get_generic_password;
 
     let (account, service) = keychain_entry(browser)?;
-    let out = Command::new("security")
-      .args(["find-generic-password", "-w", "-a", account, "-s", service])
-      .output()?;
-    if !out.status.success() {
-      return Err(format!("could not read '{service}' key from Keychain").into());
-    }
+    let password = get_generic_password(service, account).map_err(|e| match e.code() {
+      // errSecItemNotFound
+      -25300 => format!("{browser}: no '{service}' in the Keychain; open the browser once"),
+      // errSecAuthFailed, errSecUserCanceled
+      -25293 | -128 => format!("{browser}: access to '{service}' in the Keychain was denied"),
+      _ => format!("{browser}: cannot read '{service}' from the Keychain: {e}"),
+    })?;
 
-    let password = String::from_utf8(out.stdout)?.trim().to_string();
-    Ok(Keys { browser, v10: Ok(derive(password.as_bytes(), 1003)), v11: Default::default() })
+    Ok(Keys { browser, v10: Ok(derive(&password, 1003)), v11: Default::default() })
   }
 
   /// macOS and Windows write only `v10`.
