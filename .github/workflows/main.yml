@@ -1,6 +1,5 @@
 name: main
 
-# Never pull_request_target or issue_comment: they run PR code with the base branch's rights.
 on:
   push:
     branches: [main]
@@ -28,7 +27,6 @@ jobs:
       - run: make check
       - run: make test
 
-  # the code Linux and Windows have of their own: their keyrings, the registry, locked files
   test-os:
     strategy:
       fail-fast: false
@@ -41,13 +39,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
-      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
       - run: make test
 
-  # only for a release PR or commit, or a manual run
   build:
     if: "github.event_name == 'workflow_dispatch' || startsWith(github.event.pull_request.title, 'release: v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))"
-    runs-on: macos-latest # the macOS binary needs a Mac; cargo-solo cross-compiles the others
+    runs-on: macos-latest # the Mac's binary needs one
     steps:
       - uses: actions/checkout@v7
       - uses: vladkens/actions/rust-build@v1

@@ -1,8 +1,7 @@
 .PHONY: prepare check test build update clean
 
 LINT := $(wildcard $(HOME)/.claude/skills/code-as-me-rs/scripts/lint.py)
-# Not --release: its LTO makes a cold test run six times longer.
-CARGO_FLAGS := --locked
+CARGO_FLAGS := --release --locked
 
 prepare:
 	cargo +nightly fmt
@@ -21,7 +20,7 @@ test:
 	cargo test $(CARGO_FLAGS) --lib --no-default-features
 
 build:
-	cargo build $(CARGO_FLAGS) --release
+	cargo build $(CARGO_FLAGS)
 	ls -lh target/release/unjar
 
 update:
