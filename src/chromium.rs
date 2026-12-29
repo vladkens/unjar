@@ -1,12 +1,13 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! Chromium's `Cookies` database and the decryption of its values, with a key kept per system.
+
 use std::path::Path;
 
 use crate::browser::Browser;
 use crate::cookie::Cookie;
 use crate::{Error, Result};
 
-/// Read cookies from a chromium-family `Cookies` database (Chrome, Edge, Brave, ...).
-///
-/// Values are encrypted; the key is derived per platform and per browser (see [`decrypt`]).
+/// Read and decrypt the cookies of a Chromium-family `Cookies` database.
 pub(crate) fn read(path: &Path, browser: Browser) -> Result<Vec<Cookie>> {
   let db = crate::sqlite::open(path)?;
   let conn = &db.conn;
@@ -66,8 +67,7 @@ mod decrypt {
   use crate::Result;
   use crate::browser::Browser;
 
-  /// A profile's keys, picked by each value's version prefix: `v10`, and on Linux `v11`, whose key
-  /// comes from the Secret Service at the first `v11` value, so a `v10` profile never asks for it.
+  /// Keys by a value's version prefix; `v11`'s is asked for at the first such value, only on Linux.
   pub(super) struct Keys {
     browser: Browser,
     /// On Windows an error, kept for the first `v10` value, when `Local State` has no usable key.
@@ -147,9 +147,7 @@ mod decrypt {
     Ok(Keys { browser, v10: Ok(derive(b"peanuts", 1)), v11: Default::default() })
   }
 
-  /// The browser's Safe Storage item in the Secret Service: its `application` attribute in GNOME
-  /// Keyring, its `server` and `user` in KWallet, which has the folder and the entry there. Chrome
-  /// and Vivaldi share Chrome's, and browsers built without their own branding share Chromium's.
+  /// The Safe Storage item: `application` in GNOME Keyring, `server` and `user` in KWallet.
   #[cfg(target_os = "linux")]
   fn keyring_item(browser: Browser) -> (&'static str, &'static str, &'static str) {
     match browser {
@@ -159,8 +157,7 @@ mod decrypt {
     }
   }
 
-  /// Read the browser's Safe Storage password from the Secret Service (GNOME Keyring or KWallet),
-  /// unlocking the keyring if it's locked, as the browser does.
+  /// Read the Safe Storage password from GNOME Keyring or KWallet, unlocking a locked one.
   #[cfg(target_os = "linux")]
   fn v11_key(browser: Browser) -> std::result::Result<Vec<u8>, String> {
     use secret_service::EncryptionType;
@@ -186,8 +183,7 @@ mod decrypt {
     Ok(derive(&password, 1))
   }
 
-  /// Chromium on Windows keeps its AES-256 key in the user-data directory's `Local State`, as
-  /// `os_crypt.encrypted_key`: `DPAPI` and the key protected for the signed-in user.
+  /// The key is `os_crypt.encrypted_key` in `Local State`: `DPAPI`, then the protected AES-256 key.
   #[cfg(target_os = "windows")]
   pub(super) fn keys(browser: Browser, db: &Path) -> Result<Keys> {
     Ok(Keys { browser, v10: v10_key(browser, db), v11: Default::default() })
@@ -259,7 +255,8 @@ mod decrypt {
   /// Decrypt an `encrypted_value` blob using AES-128-CBC with the key for its version prefix.
   #[cfg(any(target_os = "macos", target_os = "linux"))]
   pub(super) fn value(keys: &Keys, domain: &str, enc: &[u8]) -> Result<String> {
-    use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
     type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
     if enc.len() < 3 {
@@ -276,16 +273,14 @@ mod decrypt {
     Ok(String::from_utf8_lossy(strip_domain_hash(domain, &pt)).into_owned())
   }
 
-  /// Newer Chromium prepends `SHA256(host_key)` (32 bytes) to the plaintext to
-  /// bind a cookie to its domain. Strip it when present, leave older values as-is.
+  /// Strip the `SHA256(host_key)` newer Chromium puts before the value to bind it to its domain.
   fn strip_domain_hash<'a>(domain: &str, pt: &'a [u8]) -> &'a [u8] {
     use sha2::{Digest, Sha256};
 
     if pt.len() >= 32 && pt[..32] == Sha256::digest(domain.as_bytes())[..] { &pt[32..] } else { pt }
   }
 
-  /// Decrypt an `encrypted_value` blob: AES-256-GCM after the version prefix and a 12-byte nonce,
-  /// or a whole DPAPI blob from before Chromium 80.
+  /// AES-256-GCM after a 3-byte version and a 12-byte nonce, or before Chromium 80 a DPAPI blob.
   #[cfg(target_os = "windows")]
   pub(super) fn value(keys: &Keys, domain: &str, enc: &[u8]) -> Result<String> {
     use aes_gcm::aead::{Aead, KeyInit};
@@ -312,7 +307,8 @@ mod decrypt {
 
   #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
   mod tests {
-    use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
 
     use super::*;
 

@@ -1,3 +1,6 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! The library's error, which hides the database engine's own type.
+
 use std::fmt;
 
 /// An error returned by unjar.
@@ -42,10 +45,7 @@ impl From<&str> for Error {
   }
 }
 
-/// An error from reading a browser database.
-///
-/// It displays the database engine's message; [`source`](std::error::Error::source) returns the
-/// original error.
+/// An error from reading a browser database, with the engine's own error as its source.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct DatabaseError(#[source] rusqlite::Error);

@@ -24,23 +24,47 @@ jobs:
           shared-key: release
           save-if: ${{ github.event_name != 'pull_request' }}
       - run: rustup toolchain install nightly --profile minimal --component rustfmt
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - run: make check
       - run: make test
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --lib --no-default-features --locked --no-deps
+
+  test-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: make test
 
   build:
-    if: "github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || startsWith(github.event.pull_request.title, 'release: v')"
-    runs-on: macos-latest
+    name: build ${{ matrix.os }}
+    if: "github.event_name == 'workflow_dispatch' || startsWith(github.event.pull_request.title, 'release: v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            targets: aarch64-apple-darwin
+          - os: ubuntu-latest
+            targets: x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: vladkens/actions/rust-build@v1
         with:
-          targets: aarch64-apple-darwin
+          targets: ${{ matrix.targets }}
+          crates: ${{ matrix.os == 'macos-latest' }}
+          artifact: release-${{ matrix.os }}
 
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [test, build]
+    needs: [test, test-os, build]
     runs-on: ubuntu-latest
     permissions:
       attestations: write
@@ -48,4 +72,19 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: vladkens/actions/rust-publish@v1
+      # rust-publish takes one artifact
+      - uses: actions/upload-artifact/merge@v7
+        with:
+          name: merged-${{ github.run_attempt }}
+          pattern: release-*
+      - id: release
+        uses: vladkens/actions/rust-publish@v1
+        with:
+          artifact: merged-${{ github.run_attempt }}
+          dev: false
+      - uses: vladkens/actions/homebrew-bump@v1
+        with:
+          tag: ${{ steps.release.outputs.tag }}
+          file: ${{ steps.release.outputs.files }}
+          tap: vladkens/homebrew-tap
+          token: ${{ secrets.HOMEBREW_REPO_TOKEN }}

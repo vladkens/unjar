@@ -1,12 +1,15 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! The command line: lists profiles, shows one, and exports its cookies.
+
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
-
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table, presets::NOTHING};
+use comfy_table::presets::NOTHING;
+use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table};
 use unjar::{Browser, CookieJar, Profile, Result, find_profile, profiles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -15,7 +18,7 @@ enum Format {
   Netscape,
   /// JSON array
   Json,
-  /// Cookie header value (k=v; k2=v2)
+  /// Cookie header value (k=v; k2=v2) of one domain, expired cookies included
   Header,
 }
 
@@ -44,7 +47,7 @@ struct Select {
   #[arg(short, long)]
   browser: Option<Browser>,
 
-  /// Profile ID, name, unique partial match, profile directory, or cookie database
+  /// Profile ID, name, a unique part of it, or a path (a copied one needs --browser)
   #[arg(short, long)]
   profile: Option<String>,
 }

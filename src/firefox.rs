@@ -1,11 +1,12 @@
+// Copyright (c) vladkens | MIT License | https://github.com/vladkens/unjar
+//! Firefox's `cookies.sqlite`.
+
 use std::path::Path;
 
 use crate::cookie::Cookie;
 use crate::{Error, Result};
 
-/// Read cookies from a Firefox `cookies.sqlite` database.
-///
-/// Firefox stores cookie values in plain text, so no decryption is needed.
+/// Read cookies from a Firefox `cookies.sqlite` database, whose values are plain text.
 pub(crate) fn read(path: &Path) -> Result<Vec<Cookie>> {
   let db = crate::sqlite::open_copy(path)?;
   let conn = &db.conn;
