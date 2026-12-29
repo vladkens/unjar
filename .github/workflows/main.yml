@@ -44,12 +44,21 @@ jobs:
 
   build:
     if: "github.event_name == 'workflow_dispatch' || startsWith(github.event.pull_request.title, 'release: v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v'))"
-    runs-on: macos-latest # the Mac's binary needs one
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            targets: aarch64-apple-darwin
+          - os: ubuntu-latest
+            targets: x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: vladkens/actions/rust-build@v1
         with:
-          targets: aarch64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+          targets: ${{ matrix.targets }}
+          crates: ${{ matrix.os == 'macos-latest' }}
+          artifact: release-${{ matrix.os }}
 
   publish:
     if: github.ref == 'refs/heads/main'
@@ -61,4 +70,9 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+      # rust-publish takes one artifact
+      - uses: actions/upload-artifact/merge@v7
+        with:
+          name: release
+          pattern: release-*
       - uses: vladkens/actions/rust-publish@v1
