@@ -1,3 +1,27 @@
+## v0.4.0 – 2026-12-29
+
+### Breaking Changes
+
+- Without `--browser`, `unjar` on Windows now reads your default browser instead of Chrome; it falls back to Chrome when that browser isn't supported (#13)
+
+### Features
+
+- Added cookies of Chromium, Brave, Vivaldi, Opera and Helium on Windows; Chrome and Edge, whose cookies only the browser itself can decrypt there, give a clear error (#13)
+- Added ready binaries for Linux (x86_64 and arm64) and Windows (x86_64) (#14)
+- Added install through Homebrew on Macs with Apple silicon: `brew install vladkens/tap/unjar` (#14)
+- Added `unjar info`, the profile an export with the same flags reads, with its browser's version, also as `--json` (#11)
+- Added the browser's version to `unjar list` (#11)
+- Added `Profile::version()` and `Browser::default_profile()` to the library; `Browser::system_default()` now works on Windows too (#11, #13)
+
+### Fixes
+
+- Fixed `decrypt failed: Padding error` for Chromium-based browsers on Linux: their key is now read from GNOME Keyring or KWallet (#12, by @matawed)
+- Fixed "Always Allow" on macOS trusting the system's `security` tool, which any program can run, with the browser's key: it now trusts `unjar` alone, so macOS asks again, and after each update of `unjar`
+
+**Full Changelog**: https://github.com/vladkens/unjar/compare/v0.3.0...v0.4.0
+
+---
+
 ## v0.3.0 – 2026-11-18
 
 ### Breaking Changes
